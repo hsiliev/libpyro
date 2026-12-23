@@ -45,6 +45,8 @@ const EXTENDED_FILE_ENTRY: u16 = 266;
 
 /// The sector, from the start of the session, where the anchor is.
 const ANCHOR_AT: u32 = 256;
+/// The file types of a metadata file and its mirror.
+const METADATA_FILES: [u8; 2] = [250, 251];
 /// The file type of a virtual allocation table, from UDF 2.00.
 const VIRTUAL_TABLE: u8 = 248;
 /// Sectors at the end of the disc searched for it.
@@ -200,10 +202,17 @@ impl<S: Sectors> Volume<S> {
             let partition = self.partition(&map.kind, start)?;
             self.partitions.push(partition);
         }
-        // A virtual table is a file of the partition it lies in.
+        self.load_from_partitions(maps)
+    }
+
+    fn load_from_partitions(&mut self, maps: &[partition::Map]) -> Result<()> {
+        // Virtual tables and metadata files are files of the partition they
+        // lie in, so the others come first.
         for (n, map) in maps.iter().enumerate() {
-            if map.kind == MapKind::Virtual {
-                self.load_table(n, maps)?;
+            match map.kind {
+                MapKind::Virtual => self.load_table(n, maps)?,
+                MapKind::Metadata { entries } => self.load_metadata(n, maps, entries)?,
+                MapKind::Physical | MapKind::Sparable { .. } => {}
             }
         }
         Ok(())
@@ -225,6 +234,9 @@ impl<S: Sectors> Volume<S> {
                 packet: *packet,
                 moved: partition::sparing_table(&mut self.source, *size, tables)?,
             },
+            MapKind::Metadata { .. } => Partition::Metadata {
+                extents: Vec::new(),
+            },
         })
     }
 
@@ -243,6 +255,40 @@ impl<S: Sectors> Volume<S> {
             *table = found;
         }
         Ok(())
+    }
+
+    /// Reads where the metadata partition of map `n` is, from the file's
+    /// entry or, if that cannot be read, from its mirror's.
+    fn load_metadata(&mut self, n: usize, maps: &[partition::Map], at: [u32; 2]) -> Result<()> {
+        let under = maps
+            .iter()
+            .position(|m| {
+                matches!(m.kind, MapKind::Physical | MapKind::Sparable { .. })
+                    && m.number == maps[n].number
+            })
+            .ok_or_else(|| damaged("a metadata partition without its physical one"))?;
+        let found = at
+            .into_iter()
+            .find_map(|block| {
+                let entry = Address {
+                    partition: under as u16,
+                    block,
+                };
+                self.metadata_file(entry).ok()
+            })
+            .ok_or_else(|| damaged("the metadata file cannot be read"))?;
+        if let Partition::Metadata { extents } = &mut self.partitions[n] {
+            *extents = found;
+        }
+        Ok(())
+    }
+
+    fn metadata_file(&mut self, at: Address) -> Result<Vec<Extent>> {
+        let entry = self.descriptor(at, &[FILE_ENTRY, EXTENDED_FILE_ENTRY])?;
+        match self.file(at)?.content {
+            Content::Extents(extents) if METADATA_FILES.contains(&entry[27]) => Ok(extents),
+            _ => Err(damaged("not a metadata file")),
+        }
     }
 
     /// The table among the last file entries of the physical partition that
@@ -900,5 +946,68 @@ mod tests {
         // A drive may report sectors after the last written one.
         image.extend([0; 3 * SECTOR]);
         assert_eq!(read_file(image), "content");
+    }
+
+    /// Puts the tree of a pyro image behind a metadata partition: a copy of
+    /// the partition at the end of the image, reached through the metadata
+    /// file (and its mirror), whose entries follow it.
+    fn behind_metadata() -> (Vec<u8>, [usize; 2]) {
+        let mut image = small_image();
+        const START: usize = 257;
+        let blocks = image.len() / SECTOR - START;
+        let set = START * SECTOR;
+        // The root is named in the metadata partition, the second map.
+        image[set + 408] = 1;
+        crate::udf::tag::seal(&mut image[set..set + 512], FILE_SET, 0);
+        set_map(
+            &mut image,
+            "*UDF Metadata Partition",
+            |map| {
+                map[40..44].copy_from_slice(&(2 * blocks as u32).to_le_bytes());
+                map[44..48].copy_from_slice(&(2 * blocks as u32 + 1).to_le_bytes());
+            },
+            false,
+        );
+        let copy = image[set..].to_vec();
+        // The originals of the file set and the root go; what the root's
+        // entries name is still looked for in the physical partition.
+        image[set..set + 4 * SECTOR].fill(0);
+        image.extend(&copy);
+        let entries = [250, 251].map(|file_type| {
+            let mut entry = vec![0; SECTOR];
+            entry[27] = file_type;
+            entry[56..64].copy_from_slice(&(copy.len() as u64).to_le_bytes());
+            entry[172..176].copy_from_slice(&8u32.to_le_bytes());
+            entry[176..180].copy_from_slice(&(copy.len() as u32).to_le_bytes());
+            entry[180..184].copy_from_slice(&(blocks as u32).to_le_bytes());
+            crate::udf::tag::seal(&mut entry[..184], FILE_ENTRY, 0);
+            image.extend(entry);
+            image.len() - SECTOR
+        });
+        (image, entries)
+    }
+
+    #[test]
+    fn a_metadata_partition_is_read_through_its_file_or_the_mirror() {
+        let (mut image, [main, mirror]) = behind_metadata();
+        assert_eq!(read_file(image.clone()), "content");
+        image[main + 40] ^= 1;
+        assert_eq!(read_file(image.clone()), "content");
+        image[mirror + 40] ^= 1;
+        assert!(Volume::open(Cursor::new(image), 0).is_err());
+    }
+
+    #[test]
+    fn a_file_that_is_not_metadata_is_not_taken_for_it() {
+        let (mut image, entries) = behind_metadata();
+        for at in entries {
+            image[at + 27] = 5;
+            crate::udf::tag::seal(&mut image[at..at + 184], FILE_ENTRY, 0);
+        }
+        let error = Volume::open(Cursor::new(image), 0)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("metadata"), "{error}");
     }
 }

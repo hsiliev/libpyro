@@ -1,10 +1,10 @@
-//! Where a partition's blocks are: in a row, moved by a sparing table, or
-//! wherever a virtual allocation table says.
+//! Where a partition's blocks are: in a row, moved by a sparing table,
+//! wherever a virtual allocation table says, or in a metadata file.
 
 use std::collections::HashMap;
 
 use super::read::{damaged, u16_at, u32_at};
-use super::Sectors;
+use super::{Extent, Sectors};
 use crate::{Error, Result, SECTOR};
 
 /// Sparing table entries from here up stand for no packet.
@@ -30,6 +30,12 @@ pub(super) enum MapKind {
         tables: Vec<u32>,
     },
     Virtual,
+    /// The blocks of a file of the partition: from UDF 2.50 the descriptors
+    /// and directories are kept in one.
+    Metadata {
+        /// The blocks holding that file's entry and its mirror's.
+        entries: [u32; 2],
+    },
 }
 
 #[derive(Debug)]
@@ -47,6 +53,10 @@ pub(super) enum Partition {
         start: u32,
         /// The block of the partition that holds each virtual block.
         table: Vec<u32>,
+    },
+    Metadata {
+        /// The metadata file's content, in whole blocks.
+        extents: Vec<Extent>,
     },
 }
 
@@ -70,12 +80,25 @@ impl Partition {
             Partition::Virtual { start, table } => {
                 start.checked_add(*table.get(usize::try_from(block).ok()?)?)
             }
+            Partition::Metadata { extents } => in_file(extents, block),
         }
     }
 }
 
+/// The sector holding block `block` of a file with these extents.
+fn in_file(extents: &[Extent], mut block: u32) -> Option<u32> {
+    for extent in extents {
+        let blocks = extent.bytes / SECTOR as u32;
+        if block < blocks {
+            return extent.sector?.checked_add(block);
+        }
+        block -= blocks;
+    }
+    None
+}
+
 fn unreadable_layout() -> Error {
-    Error::Unsupported("this UDF layout (a metadata partition) cannot be read yet".into())
+    Error::Unsupported("this kind of UDF partition cannot be read".into())
 }
 
 fn sparable(map: &[u8]) -> Result<MapKind> {
@@ -93,6 +116,18 @@ fn sparable(map: &[u8]) -> Result<MapKind> {
     })
 }
 
+/// The kind of a map of type 2, which names itself.
+fn named_kind(map: &[u8]) -> Result<MapKind> {
+    match map.get(5..28) {
+        Some(b"*UDF Virtual Partition\0") => Ok(MapKind::Virtual),
+        Some(b"*UDF Sparable Partition") => sparable(map),
+        Some(b"*UDF Metadata Partition") => Ok(MapKind::Metadata {
+            entries: [u32_at(map, 40), u32_at(map, 44)],
+        }),
+        _ => Err(unreadable_layout()),
+    }
+}
+
 /// The first map of the list, and its length.
 fn map(data: &[u8]) -> Result<(Map, usize)> {
     let length = usize::from(data.get(1).copied().unwrap_or(0));
@@ -106,12 +141,8 @@ fn map(data: &[u8]) -> Result<(Map, usize)> {
             Ok((Map { number, kind }, length))
         }
         (Some(2), 64) => {
-            let kind = match data.get(5..28) {
-                Some(b"*UDF Virtual Partition\0") => MapKind::Virtual,
-                Some(b"*UDF Sparable Partition") => sparable(data)?,
-                _ => return Err(unreadable_layout()),
-            };
             let number = u16_at(data, 38);
+            let kind = named_kind(data)?;
             Ok((Map { number, kind }, length))
         }
         _ => Err(damaged("a partition map")),
@@ -190,6 +221,23 @@ mod tests {
         };
         assert_eq!(table.sector(0), Some(105));
         assert_eq!((table.sector(1), table.sector(2)), (None, None));
+    }
+
+    #[test]
+    fn a_block_of_a_metadata_file_is_found_in_its_extent() {
+        let run = |sector, blocks: u32| Extent {
+            sector,
+            bytes: blocks * SECTOR as u32,
+        };
+        let file = Partition::Metadata {
+            extents: vec![run(Some(100), 2), run(None, 1), run(Some(500), 3)],
+        };
+        let found: Vec<_> = (0..7).map(|block| file.sector(block)).collect();
+        let at = Some;
+        assert_eq!(
+            found,
+            [at(100), at(101), None, at(500), at(501), at(502), None]
+        );
     }
 
     /// A logical volume descriptor with these partition maps.
