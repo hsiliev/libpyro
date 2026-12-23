@@ -56,6 +56,7 @@ For burn:
   --udf              add a UDF 1.02 file system over the same data
   --udf-version V    the same with UDF 1.02, 2.50 (Blu-ray video) or 2.60
   --dvd-video        a DVD-Video: place the files of VIDEO_TS for players
+  --bd-video         a Blu-ray video: a BDMV folder, with UDF 2.50
   --boot PATH        make the disc bootable by a BIOS; PATH is in the image
   --efi-boot PATH    the same for UEFI; PATH is a FAT image holding the loader
   --isohybrid-mbr FILE  also boot from a USB stick, with ISOLINUX's
@@ -203,14 +204,14 @@ fn execute(
             volume,
             joliet,
             udf,
-            dvd_video,
+            video,
             boot,
         } => {
             let options = libpyro::image::Options {
                 volume_id: volume,
                 joliet,
                 udf,
-                dvd_video,
+                video,
                 boot,
                 ..Default::default()
             };

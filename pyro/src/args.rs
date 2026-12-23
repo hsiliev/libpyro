@@ -1,7 +1,7 @@
 //! The command line, parsed without touching any file or drive.
 
 use libpyro::erase::Spare;
-use libpyro::image::{Boot, Mbr, MbrStyle};
+use libpyro::image::{Boot, Mbr, MbrStyle, Video};
 use libpyro::udf::Revision;
 use std::path::PathBuf;
 
@@ -26,7 +26,7 @@ pub struct Burn {
     pub volume: String,
     pub joliet: bool,
     pub udf: Option<Revision>,
-    pub dvd_video: bool,
+    pub video: Option<Video>,
     pub boot: Boot,
     /// Keep the files already on the disc.
     pub append: bool,
@@ -76,7 +76,7 @@ pub enum Command {
         volume: String,
         joliet: bool,
         udf: Option<Revision>,
-        dvd_video: bool,
+        video: Option<Video>,
         boot: Boot,
     },
     Burn(Burn),
@@ -127,7 +127,13 @@ fn allowed(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--isohybrid-mbr",
                 "--grub-mbr",
             ],
-            &["--no-joliet", "--udf", "--dvd-video", "--boot-info-table"],
+            &[
+                "--no-joliet",
+                "--udf",
+                "--dvd-video",
+                "--bd-video",
+                "--boot-info-table",
+            ],
         ),
         "ls" | "extract" | "check" => (reading_values(command), &[]),
         "audio" => (
@@ -160,6 +166,7 @@ fn allowed(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--no-joliet",
                 "--udf",
                 "--dvd-video",
+                "--bd-video",
                 "--append",
                 "--boot-info-table",
             ],
@@ -307,11 +314,32 @@ fn spare(words: &Words) -> Result<Spare, String> {
     }
 }
 
-/// The UDF to add, if any: a version named, or 1.02.
+/// The kind of video disc asked for.
+fn video(words: &Words) -> Result<Option<Video>, String> {
+    Ok(
+        match (words.flag("--dvd-video"), words.flag("--bd-video")) {
+            (true, true) => return Err("give --dvd-video or --bd-video, not both".into()),
+            (true, false) => Some(Video::Dvd),
+            (false, true) => Some(Video::BluRay),
+            (false, false) => None,
+        },
+    )
+}
+
+/// The UDF that what was asked for brings with it.
+fn implied_udf(words: &Words) -> Result<Option<Revision>, String> {
+    Ok(match video(words)? {
+        Some(Video::BluRay) => Some(Revision::V250),
+        Some(Video::Dvd) => Some(Revision::V102),
+        None => words.flag("--udf").then_some(Revision::V102),
+    })
+}
+
+/// The UDF to add, if any: a version named, or the implied one.
 fn udf(words: &Words) -> Result<Option<Revision>, String> {
-    let wanted = words.flag("--udf") || words.flag("--dvd-video");
+    let implied = implied_udf(words)?;
     Ok(match words.value("--udf-version").map(String::as_str) {
-        None => wanted.then_some(Revision::V102),
+        None => implied,
         Some("1.02") => Some(Revision::V102),
         Some("2.50") => Some(Revision::V250),
         Some("2.60") => Some(Revision::V260),
@@ -361,7 +389,7 @@ fn iso(words: Words) -> Result<Command, String> {
         volume: words.volume(),
         joliet: !words.flag("--no-joliet"),
         udf: udf(&words)?,
-        dvd_video: words.flag("--dvd-video"),
+        video: video(&words)?,
         boot: boot(&words)?,
         files: words.rest,
     })
@@ -391,7 +419,7 @@ fn burn(words: Words) -> Result<Command, String> {
         volume: words.volume(),
         joliet: !words.flag("--no-joliet"),
         udf: udf(&words)?,
-        dvd_video: words.flag("--dvd-video"),
+        video: video(&words)?,
         boot: boot(&words)?,
         append: words.flag("--append"),
         overburn: words.flag("--overburn"),
@@ -530,7 +558,7 @@ mod tests {
                 volume: "PYRO".into(),
                 joliet: true,
                 udf: None,
-                dvd_video: false,
+                video: None,
                 boot: Boot::default(),
                 append: false,
                 overburn: false,
@@ -548,7 +576,7 @@ mod tests {
                 volume: "PYRO".into(),
                 joliet: true,
                 udf: None,
-                dvd_video: false,
+                video: None,
                 boot: Boot::default(),
                 append: false,
                 overburn: false,
@@ -643,14 +671,29 @@ mod tests {
 
     #[test]
     fn a_dvd_video_has_udf() {
-        let Command::Iso { udf, dvd_video, .. } = command("iso -o x --dvd-video disc") else {
+        let Command::Iso { udf, video, .. } = command("iso -o x --dvd-video disc") else {
             panic!("not iso");
         };
-        assert!(udf == Some(Revision::V102) && dvd_video);
+        assert_eq!((udf, video), (Some(Revision::V102), Some(Video::Dvd)));
         let Command::Burn(job) = command("burn --dvd-video disc") else {
             panic!("not burn");
         };
-        assert!(job.udf == Some(Revision::V102) && job.dvd_video);
+        assert_eq!(
+            (job.udf, job.video),
+            (Some(Revision::V102), Some(Video::Dvd))
+        );
+    }
+
+    #[test]
+    fn a_blu_ray_video_has_udf_2_50() {
+        let Command::Burn(job) = command("burn --bd-video disc") else {
+            panic!("not burn");
+        };
+        assert_eq!(
+            (job.udf, job.video),
+            (Some(Revision::V250), Some(Video::BluRay))
+        );
+        assert!(line("burn --bd-video --dvd-video disc").is_err());
     }
 
     #[test]
@@ -677,7 +720,7 @@ mod tests {
             ),
             Command::Iso {
                 udf: Some(Revision::V102),
-                dvd_video: false,
+                video: None,
                 boot: Boot {
                     bios: Some("b/loader".into()),
                     efi: Some("efi.img".into()),

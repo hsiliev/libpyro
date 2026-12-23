@@ -4,7 +4,6 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 
 ## Features
 
-- [ ] Blu-ray video layout (UDF 2.50 is there: `--udf-version 2.50`).
 - [ ] Layer break on DVD-R DL (only DVD+R DL so far).
 - [ ] Spare areas on a BD-R, which needs formatting before the first write
       (only BD-RE so far).
@@ -33,6 +32,8 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
       (checked with `xorriso` and `fdisk` only).
 - [ ] Audio CD and its CD-TEXT in a stand-alone player.
 - [ ] A `--dvd-video` disc in a stand-alone DVD player.
+- [ ] A `--bd-video` disc in a Blu-ray player; whether a player also wants
+      `.m2ts` files aligned to 32 sectors, which pyro does not do (unknown).
 - [ ] UDF 2.50 in Windows, macOS and a Blu-ray player, and UDF 2.60 anywhere
       but 7-Zip. Linux has mounted a 2.50 DVD+RW pyro wrote.
 

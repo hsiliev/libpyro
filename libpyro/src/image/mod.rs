@@ -16,5 +16,5 @@ pub use compare::Difference;
 pub(crate) use contents::copy_run;
 pub use contents::{Contents, Item, Kind, Progress};
 pub(crate) use iso9660::civil;
-pub use iso9660::{IsoImage, Options};
+pub use iso9660::{IsoImage, Options, Video};
 pub use tree::IsoBuilder;

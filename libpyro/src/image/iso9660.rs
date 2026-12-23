@@ -21,6 +21,19 @@ const DIRECTORY: u8 = 0x02;
 const MULTI_EXTENT: u8 = 0x80;
 const JOLIET: usize = 1;
 
+/// A kind of video disc, whose files players expect to find in a certain way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Video {
+    /// The files of VIDEO_TS are placed where a DVD-Video player looks for
+    /// them. Needs UDF 1.02.
+    Dvd,
+    /// A BDMV folder, with UDF 2.50. Players go by names, not places.
+    BluRay,
+}
+
+/// What a Blu-ray video player starts from.
+const BLU_RAY_FILES: [&str; 2] = ["BDMV/index.bdmv", "BDMV/MovieObject.bdmv"];
+
 #[derive(Debug, Clone)]
 pub struct Options {
     pub volume_id: String,
@@ -32,9 +45,8 @@ pub struct Options {
     pub start: u32,
     /// Also describe the files with UDF of this revision, sharing their data.
     pub udf: Option<udf::Revision>,
-    /// Place the files of VIDEO_TS where a DVD-Video player looks for them.
-    /// Needs `udf`.
-    pub dvd_video: bool,
+    /// Make a video disc of the files.
+    pub video: Option<Video>,
     /// The files the disc boots from, if any.
     pub boot: Boot,
 }
@@ -51,7 +63,7 @@ impl Default for Options {
             created,
             start: 0,
             udf: None,
-            dvd_video: false,
+            video: None,
             boot: Boot::default(),
         }
     }
@@ -650,7 +662,7 @@ impl Builder {
     /// For a DVD-Video, places the files of VIDEO_TS from sector `at` on.
     /// Returns where they end and which they were.
     fn place_video(&mut self, at: u64, files: &mut Files) -> Result<(u64, Vec<usize>)> {
-        if !self.options.dvd_video {
+        if self.options.video != Some(Video::Dvd) {
             return Ok((at, Vec::new()));
         }
         let items = self.video_items();
@@ -758,15 +770,7 @@ impl Builder {
 
     /// The file at `path` of the image.
     fn file(&self, path: &str) -> Result<(u64, &Source, u32)> {
-        let mut at = Some(0);
-        for name in path.split('/').filter(|p| !p.is_empty()) {
-            let children = at.map(|i: usize| &self.items[i].children);
-            at = children.and_then(|c| {
-                c.iter()
-                    .copied()
-                    .find(|&c| self.items[c].name == name.as_bytes())
-            });
-        }
+        let at = find(&self.items, path);
         match at.map(|i| (&self.items[i].file, self.items[i].data)) {
             Some((Some((source, size)), data)) if *size > 0 => Ok((*size, source, data)),
             _ => Err(Error::Input(format!(
@@ -873,13 +877,40 @@ impl Builder {
 }
 
 fn check_items(items: &[Item], options: &Options) -> Result<()> {
-    if options.dvd_video && options.udf != Some(udf::Revision::V102) {
-        return Err(Error::Input("a DVD-Video needs UDF 1.02".into()));
+    if let Some(video) = options.video {
+        check_video(items, options, video)?;
     }
     if items.iter().filter(|i| i.directory).count() > usize::from(u16::MAX) {
         return Err(Error::Input("too many directories".into()));
     }
     Ok(())
+}
+
+fn check_video(items: &[Item], options: &Options, video: Video) -> Result<()> {
+    let (name, revision, wanted) = match video {
+        Video::Dvd => ("DVD-Video", udf::Revision::V102, "UDF 1.02"),
+        Video::BluRay => ("Blu-ray video", udf::Revision::V250, "UDF 2.50"),
+    };
+    if options.udf != Some(revision) {
+        return Err(Error::Input(format!("a {name} needs {wanted}")));
+    }
+    let needed: &[&str] = match video {
+        Video::Dvd => &[],
+        Video::BluRay => &BLU_RAY_FILES,
+    };
+    match needed.iter().find(|path| find(items, path).is_none()) {
+        Some(path) => Err(Error::Input(format!("a {name} needs {path}"))),
+        None => Ok(()),
+    }
+}
+
+/// The item at `path` of the image.
+fn find(items: &[Item], path: &str) -> Option<usize> {
+    let mut names = path.split('/').filter(|p| !p.is_empty());
+    names.try_fold(0, |at: usize, name| {
+        let mut children = items[at].children.iter().copied();
+        children.find(|&c| items[c].name == name.as_bytes())
+    })
 }
 
 pub(super) fn build(root: Node, options: &Options) -> Result<IsoImage> {

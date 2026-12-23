@@ -222,7 +222,7 @@ fn image_options(job: &Burn, start: u32) -> image::Options {
         volume_id: job.volume.clone(),
         joliet: job.joliet,
         udf: job.udf,
-        dvd_video: job.dvd_video,
+        video: job.video,
         boot: job.boot.clone(),
         start,
         ..image::Options::default()
@@ -587,7 +587,7 @@ mod tests {
             volume: "TEST".into(),
             joliet: true,
             udf: None,
-            dvd_video: false,
+            video: None,
             boot: Default::default(),
             append: false,
             overburn: false,

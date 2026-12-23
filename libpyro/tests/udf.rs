@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::Command;
 
-use libpyro::image::{IsoBuilder, Options};
+use libpyro::image::{IsoBuilder, Options, Video};
 use libpyro::udf::{Entry, Kind, Revision, Sectors, Volume};
 
 struct Dir(PathBuf);
@@ -223,4 +223,33 @@ fn another_reader_reads_udf_2() {
         }
         assert_eq!(fs::read_dir(out.join("sub")).unwrap().count(), 81);
     }
+}
+
+#[test]
+fn a_blu_ray_video_needs_its_folder_and_udf_2_50() {
+    let dir = Dir::new("bluray");
+    let folder = dir.0.join("tree/BDMV");
+    fs::create_dir_all(&folder).unwrap();
+    let build = |revision| {
+        let mut builder = IsoBuilder::new();
+        builder.add(&dir.0.join("tree"), "/").unwrap();
+        let options = Options {
+            udf: revision,
+            video: Some(Video::BluRay),
+            ..Options::default()
+        };
+        builder.build(&options).map(drop).map_err(|e| e.to_string())
+    };
+    let refused = |revision, why: &str| {
+        let error = build(revision).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    };
+    refused(Some(Revision::V250), "BDMV/index.bdmv");
+    fs::write(folder.join("index.bdmv"), "INDX0200").unwrap();
+    refused(Some(Revision::V250), "BDMV/MovieObject.bdmv");
+    fs::write(folder.join("MovieObject.bdmv"), "MOBJ0200").unwrap();
+    assert_eq!(build(Some(Revision::V250)), Ok(()));
+    refused(Some(Revision::V102), "UDF 2.50");
+    refused(Some(Revision::V260), "UDF 2.50");
+    refused(None, "UDF 2.50");
 }

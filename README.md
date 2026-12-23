@@ -31,13 +31,14 @@ tested only against a simulated drive.
   directory
 - read UDF volumes, including packet-written discs with virtual or sparable
   partitions, and the metadata partition of UDF 2.50 and 2.60
-- write a DVD-Video (`--dvd-video`), its files where a player looks for them
+- write a DVD-Video (`--dvd-video`), its files where a player looks for them,
+  and a Blu-ray video (`--bd-video`), a BDMV folder with UDF 2.50
 - overburn a CD, set the layer break of a DVD+R DL and choose the spare areas
   of a BD-RE (none of these tried on a real disc)
 - read per-drive settings from `<vendor>/<product>.toml` files (see below)
 
-Not yet: Blu-ray video. pyro lays out a DVD-Video from
-a finished `VIDEO_TS` folder; it does not convert video.
+pyro makes video discs from finished `VIDEO_TS` and `BDMV`
+folders; it does not convert video.
 
 ## Audio files
 

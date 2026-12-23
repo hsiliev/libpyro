@@ -995,7 +995,7 @@ fn a_dvd_video_has_its_files_where_the_ifos_say() {
     d.file("disc/extra.txt", b"extra");
     let options = Options {
         udf: Some(libpyro::udf::Revision::V102),
-        dvd_video: true,
+        video: Some(libpyro::image::Video::Dvd),
         ..Options::default()
     };
     let image = build(&d.0.join("disc"), &options);
