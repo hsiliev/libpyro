@@ -10,6 +10,7 @@ use libpyro::disc::Status;
 use libpyro::drive::{Drive, Reload};
 use libpyro::image::IsoBuilder;
 use libpyro::sim::SimDrive;
+use libpyro::udf::Revision;
 use libpyro::verify::{verify, Report};
 use libpyro::{Error, Result, SECTOR};
 
@@ -325,11 +326,16 @@ fn whole(builder: IsoBuilder, options: &libpyro::image::Options) -> (Vec<u8>, u3
 }
 
 /// Burns `source` to the disc, keeping what it holds from the second time on.
-fn add(d: &mut Drive<SimDrive>, source: &Path, udf: bool, first: bool) -> libpyro::Result<()> {
+fn add(
+    d: &mut Drive<SimDrive>,
+    source: &Path,
+    udf: Option<Revision>,
+    first: bool,
+) -> libpyro::Result<()> {
     let mut builder = IsoBuilder::new();
     builder.add(source, "/").unwrap();
     let mut options = libpyro::image::Options {
-        udf: udf.then_some(libpyro::udf::Revision::V250),
+        udf,
         ..Default::default()
     };
     if !first {
@@ -362,6 +368,26 @@ fn disc_bytes(sim: &SimDrive) -> Vec<u8> {
         .collect()
 }
 
+/// A volume so small that it ends soon after its anchor: what was never
+/// written past it must not be read.
+#[test]
+fn a_small_udf_volume_grows() {
+    let dir = std::env::temp_dir().join(format!("libpyro-grow-small-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("one")).unwrap();
+    std::fs::write(dir.join("one/a"), "a").unwrap();
+    for code in [0x1a, 0x12, 0x43] {
+        let sim = SimDrive::new(code, 100_000);
+        let mut d = drive(&sim);
+        add(&mut d, &dir.join("one"), Some(Revision::V102), true).unwrap();
+        std::fs::write(dir.join("one/b"), "b").unwrap();
+        add(&mut d, &dir.join("one"), Some(Revision::V102), false).unwrap();
+        let disc = disc_bytes(&sim);
+        assert!(libpyro::udf::Volume::open(std::io::Cursor::new(&disc), 0).is_ok());
+        std::fs::remove_file(dir.join("one/b")).unwrap();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_rewritable_disc_with_udf_grows_and_keeps_udf() {
     let dir = std::env::temp_dir().join(format!("libpyro-grow-udf-{}", std::process::id()));
@@ -375,7 +401,7 @@ fn a_rewritable_disc_with_udf_grows_and_keeps_udf() {
         let sim = SimDrive::new(code, 100_000);
         let mut d = drive(&sim);
         for (n, source) in [&one, &two, &three].into_iter().enumerate() {
-            add(&mut d, source, true, n == 0).unwrap();
+            add(&mut d, source, Some(Revision::V250), n == 0).unwrap();
         }
         let disc = disc_bytes(&sim);
         assert!(libpyro::udf::Volume::open(std::io::Cursor::new(&disc), 0).is_ok());
@@ -394,9 +420,11 @@ fn a_rewritable_disc_with_udf_grows_and_keeps_udf() {
     std::fs::write(dir.join("one").join("big"), vec![5; 600 * SECTOR]).unwrap();
     let sim = SimDrive::new(0x1a, 100_000);
     let mut d = drive(&sim);
-    add(&mut d, &one, false, true).unwrap();
+    add(&mut d, &one, None, true).unwrap();
     let before = disc_bytes(&sim);
-    let error = add(&mut d, &two, true, false).unwrap_err().to_string();
+    let error = add(&mut d, &two, Some(Revision::V250), false)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("UDF"), "{error}");
     assert!(disc_bytes(&sim) == before);
     std::fs::remove_dir_all(&dir).unwrap();

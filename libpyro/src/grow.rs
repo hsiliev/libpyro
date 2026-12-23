@@ -98,10 +98,21 @@ fn replace<T: Transport>(drive: &mut Drive<T>, lba: u32, data: &[u8]) -> Result<
     Ok(())
 }
 
+/// The sectors the medium records at once. A volume with an anchor was
+/// written at least to the end of the one the anchor starts, but maybe no
+/// further.
+fn recording_block<T: Transport>(drive: &mut Drive<T>) -> Result<u32> {
+    Ok(if drive.disc()?.profile.is_bd() {
+        32
+    } else {
+        16
+    })
+}
+
 /// Replaces the anchor at sector 256 by the one `new` has there, which was
 /// made for the image's own place on the disc.
 fn move_anchor<T: Transport>(drive: &mut Drive<T>, new: &[u8]) -> Result<()> {
-    let mut block = vec![0; START as usize * SECTOR];
+    let mut block = vec![0; recording_block(drive)? as usize * SECTOR];
     drive.mmc.read(udf::ANCHOR, &mut block)?;
     let from = udf::ANCHOR as usize * SECTOR;
     let anchor = new
