@@ -8,11 +8,11 @@ use crate::disc::{Disc, Family, Profile, Status};
 use crate::drive::Drive;
 use crate::erase::Spare;
 use crate::grow;
-use crate::image::IsoBuilder;
+use crate::image::{Borrowed, IsoBuilder};
 use crate::mmc::Close;
 use crate::pipeline::{self, Shape};
 use crate::scsi::Transport;
-use crate::{erase, layer, Error, Result, SECTOR};
+use crate::{erase, layer, udf, Error, Result, SECTOR};
 
 /// Sectors at the start of an overwritable disc that are written last, so an
 /// interrupted burn does not look like a finished one.
@@ -270,6 +270,13 @@ fn sessions_method(family: Family) -> Option<Method> {
         Family::AppendOnly => Some(Method::Append),
         Family::Overwritable | Family::ReadOnly => None,
     }
+}
+
+/// Whether the disc's last session has a UDF file system. An image added
+/// without one leaves it behind.
+pub fn has_udf<T: Transport>(drive: &mut Drive<T>) -> bool {
+    let start = drive.session_start();
+    udf::Volume::open(Borrowed(drive), start).is_ok()
 }
 
 /// Adds the files of the disc's last session to an image being built, so that

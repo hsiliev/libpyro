@@ -8,7 +8,8 @@ use std::sync::atomic::AtomicBool;
 
 use libpyro::audio::{self, AudioDisc, CdText, Gap, TrackText};
 use libpyro::burn::{
-    append_address, burn, close_interrupted, keep_previous, plan, Options, Plan, Progress, Written,
+    append_address, burn, close_interrupted, has_udf, keep_previous, plan, Options, Plan, Progress,
+    Written,
 };
 use libpyro::disc::{Family, Status};
 use libpyro::drive::{Drive, Reload};
@@ -426,6 +427,20 @@ pub fn audio_disc<T: Transport>(
     )
 }
 
+fn warn_of_lost_udf<T: Transport>(
+    drive: &mut Drive<T>,
+    job: &Burn,
+    console: &mut Console,
+) -> Result<()> {
+    if job.udf.is_none() && has_udf(drive) {
+        console.say(
+            "The disc has UDF and what is added will not: systems will show the disc \
+             through ISO 9660 alone. Use --udf or --udf-version to keep UDF.",
+        )?;
+    }
+    Ok(())
+}
+
 /// The image of a burn that keeps the disc's earlier files, which have to be
 /// read before the image's size is known.
 fn appended<T: Transport>(
@@ -444,6 +459,7 @@ fn appended<T: Transport>(
         "The disc holds no session: there is nothing to keep."
     })?;
     let start = if kept {
+        warn_of_lost_udf(drive, job, console)?;
         append_address(drive)?
     } else {
         drive.disc()?.next_address
@@ -722,6 +738,38 @@ mod tests {
         let listed = String::from_utf8_lossy(&sim.state().sectors[&root]).into_owned();
         for name in ["a.txt", "later.txt"] {
             assert!(listed.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn leaving_udf_behind_is_said() {
+        use libpyro::udf::Revision::V102;
+        let dir = Dir::new("lose-udf");
+        for (first, then, warned) in [
+            (Some(V102), None, true),
+            (Some(V102), Some(V102), false),
+            (None, None, false),
+        ] {
+            // A CD with sessions, and a DVD+RW whose volume grows.
+            for profile in [0x0a, 0x1a] {
+                let (_, mut d) = drive(profile);
+                let mut burn = Burn {
+                    keep_open: profile == 0x0a,
+                    udf: first,
+                    ..job(Source::Files(vec![dir.path("data")]))
+                };
+                burn_with(&mut d, &burn, "yes\n").0.unwrap();
+                fs::write(dir.path("later.txt"), "later").unwrap();
+                burn.source = Source::Files(vec![dir.path("later.txt")]);
+                (burn.udf, burn.append) = (then, true);
+                let (result, text) = burn_with(&mut d, &burn, "yes\n");
+                assert_eq!(
+                    result.unwrap_or_else(|e| panic!("{profile:#x} {first:?} {then:?} {e} {text}")),
+                    Outcome::Done
+                );
+                let found = text.contains("The disc has UDF");
+                assert_eq!(found, warned, "{profile:#x} {first:?} {then:?} {text}");
+            }
         }
     }
 

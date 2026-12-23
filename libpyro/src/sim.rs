@@ -159,9 +159,16 @@ impl State {
             0x51 => self.disc_information()?,
             0x52 => self.track_information(),
             0x23 => self.format_capacities(),
+            0x25 => self.written_capacity(),
             0x43 => self.session_information(),
             _ => return Err(UNSUPPORTED),
         })
+    }
+
+    /// READ CAPACITY: the last sector with data, and the sector size.
+    fn written_capacity(&self) -> Vec<u8> {
+        let last = self.sectors.keys().max().copied().unwrap_or(0);
+        [last.to_be_bytes(), (SECTOR as u32).to_be_bytes()].concat()
     }
 
     fn reply(&self, opcode: u8) -> Result<Vec<u8>, Sense> {

@@ -7,8 +7,6 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 - [ ] Layer break on DVD-R DL (only DVD+R DL so far).
 - [ ] Spare areas on a BD-R, which needs formatting before the first write
       (only BD-RE so far).
-- [ ] `--append` without `--udf` to a disc with UDF: the new session or grown
-      volume has ISO 9660 only, and nothing says so. Warn, or add UDF by itself.
 
 ## Quality
 

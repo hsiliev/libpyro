@@ -68,7 +68,7 @@ pub struct Contents<S: Sectors> {
 }
 
 /// Lets a volume be tried on a source without taking it.
-struct Borrowed<'a, S>(&'a mut S);
+pub(crate) struct Borrowed<'a, S>(pub(crate) &'a mut S);
 
 impl<S: Sectors> Sectors for Borrowed<'_, S> {
     fn read(&mut self, sector: u32, buf: &mut [u8]) -> Result<()> {
