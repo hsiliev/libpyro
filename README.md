@@ -33,7 +33,7 @@ are tested only against a simulated drive.
   partitions, and the metadata partition of UDF 2.50 and 2.60
 - write a DVD-Video (`--dvd-video`), its files where a player looks for them,
   and a Blu-ray video (`--bd-video`), a BDMV folder with UDF 2.50
-- overburn a CD, set the layer break of a DVD+R DL, choose the spare areas of
+- overburn a CD, set the layer break of a DVD+R DL or DVD-R DL, choose the spare areas of
   a BD-RE and format a blank BD-R to have them (none of these tried on a real
   disc)
 - read per-drive settings from `<vendor>/<product>.toml` files (see below)
@@ -75,7 +75,7 @@ pyro iso -o usb.iso --boot boot/grub/core.img --boot-info-table \
     --grub-mbr boot_hybrid.img tree=/  # also boots from a USB stick
 pyro audio 01.wav 02.wav 03.wav          # write an audio CD
 pyro audio --title "Album" *.wav         # the same with CD-TEXT
-pyro burn --layer-break 2000000 dir/     # where a DVD+R DL changes layer
+pyro burn --layer-break 2000000 dir/     # where a DVD±R DL changes layer
 pyro format --spare none                 # a BD-RE without spare areas
 pyro format --spare least                # spare areas on a blank BD-R, for good
 pyro iso -o backup.iso photos            # build an image only

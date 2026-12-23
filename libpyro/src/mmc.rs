@@ -99,12 +99,13 @@ impl<T: Transport> Mmc<T> {
             .ok_or_else(|| crate::Error::Media("the disc does not say what a layer holds".into()))
     }
 
-    /// Sets where the second layer begins (SEND DISC STRUCTURE, format 20h).
-    pub fn send_layer_break(&mut self, sectors: u32) -> Result<()> {
+    /// Sets where the second layer begins (SEND DISC STRUCTURE): format 20h on
+    /// a DVD+R DL, 21h on a DVD-R DL.
+    pub fn send_layer_break(&mut self, format: u8, sectors: u32) -> Result<()> {
         let mut list = [0; 12];
         list[1] = 10; // bytes that follow
         list[8..].copy_from_slice(&sectors.to_be_bytes());
-        self.out(&[0xbf, 0, 0, 0, 0, 0, 0, 0x20, 0, 12, 0, 0], &list, SHORT)
+        self.out(&[0xbf, 0, 0, 0, 0, 0, 0, format, 0, 12, 0, 0], &list, SHORT)
     }
 
     /// Where the first track of the last complete session starts (READ TOC,
@@ -434,7 +435,7 @@ mod tests {
         mmc.write(16, &[1; 2 * SECTOR]).unwrap();
         mmc.write_audio(-150, &[2; 3 * AUDIO_SECTOR]).unwrap();
         mmc.write_text(-150, &[3; 4 * 96]).unwrap();
-        mmc.send_layer_break(0x0102_0304).unwrap();
+        mmc.send_layer_break(0x20, 0x0102_0304).unwrap();
         let cdbs: Vec<_> = mmc.transport.sent.iter().map(|s| s.0.clone()).collect();
         let before = [0xff, 0xff, 0xff, 0x6a]; // -150
         assert_eq!(cdbs[0], [0x2a, 0, 0, 0, 0, 16, 0, 0, 2, 0]);

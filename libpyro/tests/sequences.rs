@@ -26,6 +26,8 @@ impl Transport for Recorder {
             0x35 => Some("sync".into()),
             0x53 => Some(format!("reserve {}", hex(&cdb[5..9]))),
             0x54 => Some("opc".into()),
+            // The format of the structure sent: where the layers break.
+            0xbf => Some(format!("layer break {:02x}", cdb[7])),
             // Function and track number.
             0x5b => Some(format!("close {} {}", cdb[2], cdb[5])),
             0x04 => Some("format".into()),
@@ -134,6 +136,26 @@ fn dvd_minus_incremental_and_disc_at_once() {
         "lock 1",
         "mode 42050800000000",
         "reserve 00000020",
+        "sync",
+        "lock 0",
+    ];
+    assert_eq!(sent(&r), expected);
+}
+
+#[test]
+fn a_dvd_r_dl_is_told_its_layer_break_before_the_track_is_reserved() {
+    let (r, mut d) = recorder(0x15, "");
+    r.sim.state().incremental = false;
+    let options = Options {
+        layer_break: Some(416),
+        ..Options::default()
+    };
+    run(&mut d, 800, &options).unwrap();
+    let expected = [
+        "lock 1",
+        "mode 42050800000000",
+        "layer break 21",
+        "reserve 00000320",
         "sync",
         "lock 0",
     ];

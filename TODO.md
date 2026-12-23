@@ -2,19 +2,16 @@
 
 What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 
-## Features
-
-- [ ] `Layer break on DVD-R DL (only DVD+R DL so far).`
-
 ## Quality
 
-- [ ] Mutation testing: run it over the UDF, import and contents code, and the
-      newer `image/dvdvideo.rs`, `image/compare.rs` and `grow.rs`.
-      Survivors left in `burn.rs` and `mmc.rs` change nothing a drive or disc
-      would show; those in `sgio.rs` need a real drive to test, since on
-      `/dev/null` the call always fails. In `image/iso9660.rs` 27
-      are left: padding bytes, defaults for items that are not files and the
+- [ ] Mutation testing: survivors left in `burn.rs` and `mmc.rs` change nothing
+      a drive or disc would show; those in `sgio.rs` need a real drive to test,
+      since on `/dev/null` the call always fails. In `image/iso9660.rs` 27 are
+      left: padding bytes, defaults for items that are not files and the
       arithmetic of `IsoImage::read` are the kinds not tested.
+- [ ] Mutants still alive in the UDF reader: implementation use in a directory
+      entry and extended attributes in a file entry, which pyro never writes,
+      so no test image has them.
 - [ ] Without Rock Ridge, trees past the 8 levels or 255 character paths of
       ISO 9660 are written as they are.
 
@@ -24,8 +21,8 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
       (the drives tried take incremental writing, also for a disc pyro then
       closes). On CD-R only two sessions of data have been
       written, not disc-at-once, audio or closing the disc. Overburning,
-      the layer break and the spare areas of BD-RE and BD-R have only run on the
-      simulator. BD-R format types 00h and 32h and subtype 1 are inferred from
+      the layer break (for DVD-R DL written from MMC-6 alone) and the spare
+      areas of BD-RE and BD-R have only run on the simulator. BD-R format types 00h and 32h and subtype 1 are inferred from
       what libburn does.
 - [ ] Adding to a BD-RE.
 - [x] Booting a computer from a pyro disc: a bootable DVD works (owner,

@@ -73,7 +73,7 @@ For audio: --keep-open, --simulate, --speed, --no-verify, and
                      titled after their files
   --performer TEXT   audio: CD-TEXT performer of the album and its tracks
   --overburn         write a CD past its stated capacity; may fail
-  --layer-break N    burn: sectors on the first layer of a DVD+R DL
+  --layer-break N    burn: sectors on the first layer of a DVD±R DL
   --spare SIZE       format: spare areas: none (BD-RE), least or most
   --no-gap           no two-second pause between tracks
 

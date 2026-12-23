@@ -37,7 +37,7 @@ pub struct Options {
     /// Write a CD past the capacity it states. The drive may refuse, and what
     /// is past the end may not read.
     pub overburn: bool,
-    /// The first sector of the second layer of a DVD+R DL; the drive's choice
+    /// The first sector of the second layer of a DVD+R DL or DVD-R DL; the drive's choice
     /// if absent. It cannot be changed afterwards.
     pub layer_break: Option<u32>,
 }
@@ -441,11 +441,7 @@ fn set_up<T: Transport>(drive: &mut Drive<T>, plan: &Plan, options: &Options) ->
     if let Some(speed) = options.speed.or(drive.settings.max_write_speed_kb) {
         drive.mmc.set_cd_speed(u16::MAX, speed)?;
     }
-    prepare(drive, plan, options)?;
-    match options.layer_break {
-        Some(at) => drive.mmc.send_layer_break(at),
-        None => Ok(()),
-    }
+    prepare(drive, plan, options)
 }
 
 /// Writes what has to come last: the start of the disc.
@@ -550,12 +546,15 @@ pub(crate) fn write_page<T: Transport>(drive: &mut Drive<T>) -> Result<Vec<u8>> 
 
 /// Sets the write parameters and reserves space as the method needs.
 fn prepare<T: Transport>(drive: &mut Drive<T>, plan: &Plan, options: &Options) -> Result<()> {
-    if write_parameters(plan.method).is_none() {
-        return Ok(());
+    if write_parameters(plan.method).is_some() {
+        let mut page = write_page(drive)?;
+        set_parameters(&mut page, plan.method, options);
+        drive.mmc.mode_select(&page)?;
     }
-    let mut page = write_page(drive)?;
-    set_parameters(&mut page, plan.method, options);
-    drive.mmc.mode_select(&page)?;
+    // Before a track is reserved, which has to fit around the break.
+    if let Some(at) = options.layer_break {
+        layer::send(drive, plan.disc.profile, at)?;
+    }
     if plan.method == Method::DvdDiscAtOnce {
         drive.mmc.reserve_track(plan.sectors)?;
     }

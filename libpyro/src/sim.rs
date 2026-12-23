@@ -354,7 +354,8 @@ impl State {
                 self.take_format(list)?;
             }
             0x04 if self.profile == Profile::BdRSequential => self.take_format(list)?,
-            0xbf if cdb[7] == 0x20 => {
+            // Each kind of dual layer disc takes its own format.
+            0xbf if cdb[7] == 0x20 + u8::from(self.profile == Profile::DvdRDl) => {
                 self.layer_break = Some(be(list.get(8..12).ok_or(INVALID_FIELD)?));
             }
             _ => return Err(UNSUPPORTED),

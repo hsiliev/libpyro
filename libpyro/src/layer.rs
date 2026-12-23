@@ -1,4 +1,4 @@
-//! Where a dual layer DVD+R changes to its second layer.
+//! Where a dual layer recordable DVD changes to its second layer.
 
 use crate::disc::{Disc, Profile, Status};
 use crate::drive::Drive;
@@ -15,13 +15,31 @@ pub(crate) fn check<T: Transport>(
     sectors: u32,
     at: u32,
 ) -> Result<()> {
-    if disc.profile != Profile::DvdPlusRDl || disc.status != Status::Blank {
+    if format(disc.profile).is_none() || disc.status != Status::Blank {
         return Err(Error::Unsupported(
-            "a layer break can only be set on a blank DVD+R DL".into(),
+            "a layer break can only be set on a blank DVD+R DL or DVD-R DL".into(),
         ));
     }
     let largest = drive.mmc.read_layer_capacity()?;
     fits(at, sectors, largest)
+}
+
+/// The SEND DISC STRUCTURE format that sets the break: the layer boundary of a
+/// DVD+R DL, the shifted middle area of a DVD-R DL (MMC-6 6.36.3.2).
+fn format(profile: Profile) -> Option<u8> {
+    match profile {
+        Profile::DvdPlusRDl => Some(0x20),
+        Profile::DvdRDl => Some(0x21),
+        _ => None,
+    }
+}
+
+/// Tells the drive where the second layer of a disc [`check`] took begins.
+pub(crate) fn send<T: Transport>(drive: &mut Drive<T>, profile: Profile, at: u32) -> Result<()> {
+    match format(profile) {
+        Some(format) => drive.mmc.send_layer_break(format, at),
+        None => Ok(()),
+    }
 }
 
 /// `largest` is what the first layer holds.

@@ -347,3 +347,18 @@ fn the_layer_break_of_a_dual_layer_disc_can_be_chosen() {
     let error = write(&mut drive(&SimDrive::new(0x1b, 2000)), 800, &at(416)).unwrap_err();
     assert!(error.to_string().contains("DVD+R DL"), "{error}");
 }
+
+#[test]
+fn the_layer_break_of_a_dvd_r_dl_can_be_chosen() {
+    let at = |layer_break| Options {
+        layer_break: Some(layer_break),
+        ..Options::default()
+    };
+    let sim = SimDrive::new(0x15, 2000);
+    write(&mut drive(&sim), 800, &at(416)).unwrap();
+    assert_eq!(sim.state().layer_break, Some(416));
+    let sim = SimDrive::new(0x15, 2000);
+    let error = write(&mut drive(&sim), 800, &at(384)).unwrap_err();
+    assert!(error.to_string().contains("second layer"), "{error}");
+    assert_eq!(sim.state().layer_break, None);
+}
