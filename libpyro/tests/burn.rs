@@ -266,6 +266,22 @@ fn an_interrupted_session_is_not_appended_to() {
 }
 
 #[test]
+fn a_closed_disc_has_nothing_to_append_to() {
+    for code in [0x09, 0x1b] {
+        let sim = SimDrive::new(code, 100_000);
+        let mut d = drive(&sim);
+        let open = Options {
+            keep_open: true,
+            ..Options::default()
+        };
+        run(&mut d, 400, &open).unwrap();
+        run(&mut d, 400, &Options::default()).unwrap();
+        assert_eq!(d.disc().unwrap().status, Status::Complete, "{code:#x}");
+        assert!(!keep_previous(&mut d, &mut IsoBuilder::new()).unwrap());
+    }
+}
+
+#[test]
 fn an_appended_session_can_keep_the_earlier_files() {
     let dir = std::env::temp_dir().join(format!("libpyro-append-{}", std::process::id()));
     let file = |name: &str| {
