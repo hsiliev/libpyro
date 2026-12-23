@@ -5,7 +5,6 @@ mod args;
 mod read;
 mod run;
 
-use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
@@ -31,10 +30,6 @@ impl app::Host for Linux {
         } else {
             Drive::open(path, config)
         }
-    }
-
-    fn attended(&self) -> bool {
-        std::io::stdin().is_terminal()
     }
 
     fn cancel_flag(&self) -> &'static AtomicBool {

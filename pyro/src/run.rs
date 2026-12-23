@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use libpyro::audio::{self, AudioDisc, CdText, Gap, TrackText};
 use libpyro::burn::{
@@ -28,8 +29,6 @@ pub struct Console<'a> {
     pub output: &'a mut dyn Write,
     /// Answer every "are you sure" with yes.
     pub yes: bool,
-    /// Whether someone is at a terminal, to do what only hands can.
-    pub attended: bool,
 }
 
 impl<'a> Console<'a> {
@@ -39,7 +38,6 @@ impl<'a> Console<'a> {
             input: None,
             output,
             yes: false,
-            attended: false,
         }
     }
 
@@ -282,25 +280,22 @@ fn show(progress: Progress, last: &mut u32, console: &mut Console) {
     let _ = console.output.flush();
 }
 
-/// Reloads the disc, asking for help with a tray that cannot close itself.
-/// Returns false if the disc did not come back.
-fn reload_disc<T: Transport>(drive: &mut Drive<T>, console: &mut Console) -> Result<bool> {
+/// How often to look for a tray the user has to push in, and how many times:
+/// ten minutes in all.
+const LOOK_EVERY: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
+const LOOKS: u32 = 120;
+
+/// Reloads the disc, waiting for the user to push in a tray that cannot close
+/// itself. Returns false if the disc did not come back.
+fn reload_disc<T: Transport>(
+    drive: &mut Drive<T>,
+    console: &mut Console,
+    cancel: &AtomicBool,
+) -> Result<bool> {
     let mut state = drive.reload()?;
-    for _ in 0..3 {
-        if state == Reload::Done {
-            return Ok(true);
-        }
-        if !console.attended {
-            console.say("The tray is open and there is no terminal to ask at.")?;
-            break;
-        }
-        if console
-            .ask("Push the tray closed, then press Enter.")?
-            .is_none()
-        {
-            break;
-        }
-        state = drive.wait_loaded()?;
+    if state == Reload::NeedsUser {
+        console.say("Push the tray closed. Waiting for the disc (Ctrl-C stops).")?;
+        state = drive.wait_for_user(LOOK_EVERY, LOOKS, cancel)?;
     }
     Ok(state == Reload::Done)
 }
@@ -345,15 +340,16 @@ fn finished<T: Transport>(
     simulate: bool,
     check: bool,
     console: &mut Console,
+    cancel: &AtomicBool,
     read_back: impl FnOnce(&mut Drive<T>, &mut Console) -> Result<Outcome>,
 ) -> Result<Outcome> {
     if simulate {
         // Drives report the disc wrongly after a test write until reloaded.
-        reload_disc(drive, console)?;
+        reload_disc(drive, console, cancel)?;
         console.say("Test write finished.")?;
     } else if !check {
         console.say("Written, not verified.")?;
-    } else if !reload_disc(drive, console)? {
+    } else if !reload_disc(drive, console, cancel)? {
         console.say("Written, but the disc could not be reloaded to verify it.")?;
         return Ok(Outcome::Unverified);
     } else {
@@ -427,6 +423,7 @@ pub fn audio_disc<T: Transport>(
         job.simulate,
         job.verify,
         console,
+        cancel,
         |drive, console| check_audio(drive, &disc, console, cancel),
     )
 }
@@ -562,6 +559,7 @@ pub fn burn_disc<T: Transport>(
         job.simulate,
         job.verify,
         console,
+        cancel,
         |drive, console| check(drive, &written, console, cancel),
     )
 }
@@ -627,7 +625,6 @@ mod tests {
             input: Some(&mut input),
             output: &mut output,
             yes: false,
-            attended: true,
         });
         (result, String::from_utf8(output).unwrap())
     }
@@ -939,9 +936,14 @@ mod tests {
         assert!(text.contains("VERIFY FAILED"), "{text}");
     }
 
-    #[test]
-    fn nobody_is_asked_to_close_a_tray_without_a_terminal() {
-        let dir = Dir::new("unattended");
+    /// Burns on a drive whose tray the user pushes in after `looks` looks,
+    /// or never.
+    fn burn_on_a_slim_drive(
+        name: &str,
+        looks: Option<u32>,
+        cancel: &AtomicBool,
+    ) -> (Result<Outcome>, String) {
+        let dir = Dir::new(name);
         fs::create_dir_all(dir.path("drives/PYRO")).unwrap();
         fs::write(
             dir.path("drives/PYRO/default.toml"),
@@ -950,37 +952,26 @@ mod tests {
         .unwrap();
         let mut config = Config::default();
         config.add_dir(Path::new(&dir.path("drives")));
-        let mut d = Drive::new(SimDrive::new(0x1a, 10_000), &config).unwrap();
-        let job = job(Source::Files(vec![dir.path("drives")]));
-        let (result, text) = talk("yes\n\n", |console| {
-            console.attended = false;
-            burn_disc(&mut d, &job, console, &AtomicBool::new(false))
-        });
-        assert_eq!(result.unwrap(), Outcome::Unverified);
-        assert!(!text.contains("press Enter"), "{text}");
-        assert!(text.contains("no terminal"), "{text}");
+        let sim = SimDrive::new(0x1a, 10_000);
+        sim.state().pushed_in_after = looks;
+        let mut d = Drive::new(sim, &config).unwrap();
+        let job = job(Source::Files(vec![dir.path("data")]));
+        talk("yes\n", |console| burn_disc(&mut d, &job, console, cancel))
     }
 
     #[test]
-    fn a_tray_that_cannot_close_waits_for_the_user() {
-        let dir = Dir::new("tray");
-        fs::create_dir_all(dir.path("drives/PYRO")).unwrap();
-        fs::write(
-            dir.path("drives/PYRO/default.toml"),
-            "tray_can_close=false\n",
-        )
-        .unwrap();
-        let mut config = Config::default();
-        config.add_dir(Path::new(&dir.path("drives")));
-        // With someone to press Enter the burn is verified; without, it is not.
-        for (input, outcome) in [("yes\n\n", Outcome::Done), ("yes\n", Outcome::Unverified)] {
-            let sim = SimDrive::new(0x1a, 10_000);
-            let mut d = Drive::new(sim, &config).unwrap();
-            let job = job(Source::Files(vec![dir.path("data")]));
-            let (result, text) = burn_with(&mut d, &job, input);
-            assert_eq!(result.unwrap(), outcome, "{text}");
-            assert!(text.contains("Push the tray closed"), "{text}");
-        }
+    fn a_tray_that_cannot_close_is_watched_until_the_user_pushes_it_in() {
+        let (result, text) = burn_on_a_slim_drive("tray", Some(3), &AtomicBool::new(false));
+        assert_eq!(result.unwrap(), Outcome::Done, "{text}");
+        assert!(text.contains("Push the tray closed"), "{text}");
+        assert!(text.contains("Verified"), "{text}");
+    }
+
+    #[test]
+    fn a_tray_nobody_pushes_in_is_given_up_on() {
+        let (result, text) = burn_on_a_slim_drive("tray-open", None, &AtomicBool::new(false));
+        assert_eq!(result.unwrap(), Outcome::Unverified, "{text}");
+        assert!(text.contains("could not be reloaded"), "{text}");
     }
 
     #[test]

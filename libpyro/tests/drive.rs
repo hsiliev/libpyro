@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use libpyro::burn::{burn, Options};
 use libpyro::config::Config;
@@ -96,6 +97,22 @@ fn a_tray_that_cannot_close_asks_for_the_user() {
     });
     assert_eq!(d.reload().unwrap(), Reload::NeedsUser);
     assert_eq!(drive(&sim).reload().unwrap(), Reload::Done);
+}
+
+#[test]
+fn a_tray_is_watched_until_the_user_pushes_it_in() {
+    let watched = |pushed_in_after, cancel| {
+        let sim = SimDrive::new(0x0a, 1000);
+        sim.state().pushed_in_after = pushed_in_after;
+        let mut d = configured("tray_can_close = false\n", |config| {
+            Drive::new(sim.clone(), config).unwrap()
+        });
+        assert_eq!(d.reload().unwrap(), Reload::NeedsUser);
+        d.wait_for_user(Duration::ZERO, 3, &AtomicBool::new(cancel))
+    };
+    assert_eq!(watched(Some(2), false).unwrap(), Reload::Done);
+    assert_eq!(watched(Some(3), false).unwrap(), Reload::NeedsUser);
+    assert!(matches!(watched(Some(0), true), Err(Error::Cancelled)));
 }
 
 #[test]

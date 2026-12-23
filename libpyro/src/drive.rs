@@ -2,6 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::audio::Pack;
 use crate::config::{Config, Settings};
@@ -176,8 +178,27 @@ impl<T: Transport> Drive<T> {
         self.wait_loaded()
     }
 
-    /// Waits for a disc just loaded to become readable. Also for after the
-    /// user has pushed in a tray [`Drive::reload`] could not close.
+    /// Watches for the user to push in a tray [`Drive::reload`] could not
+    /// close: looks every `every`, at most `looks` times.
+    pub fn wait_for_user(
+        &mut self,
+        every: Duration,
+        looks: u32,
+        cancel: &AtomicBool,
+    ) -> Result<Reload> {
+        for _ in 0..looks {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
+            std::thread::sleep(every);
+            if self.wait_loaded()? == Reload::Done {
+                return Ok(Reload::Done);
+            }
+        }
+        Ok(Reload::NeedsUser)
+    }
+
+    /// Waits for a disc just loaded to become readable.
     pub fn wait_loaded(&mut self) -> Result<Reload> {
         // A "medium may have changed" answer is expected once after loading.
         for _ in 0..600 {

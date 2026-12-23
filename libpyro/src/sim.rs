@@ -28,6 +28,10 @@ pub struct State {
     pub write_page: Vec<u8>,
     pub incremental: bool,
     pub locked: bool,
+    /// An open tray, and after how many looks the user pushes it in.
+    pub tray: Option<Option<u32>>,
+    /// What `tray` becomes on an eject.
+    pub pushed_in_after: Option<u32>,
     pub finalized: bool,
     /// Operation code and first parameter bytes of every command.
     pub log: Vec<[u8; 3]>,
@@ -81,6 +85,8 @@ impl SimDrive {
             write_page,
             incremental: true,
             locked: false,
+            tray: None,
+            pushed_in_after: Some(0),
             finalized: false,
             log: Vec::new(),
             busy_writes: 0,
@@ -201,7 +207,8 @@ impl State {
 
     fn no_data(&mut self, cdb: &[u8]) -> Result<(), Sense> {
         match cdb[0] {
-            0x00 | 0x53 | 0x54 | 0xbb => {}
+            0x00 => return self.test_unit_ready(),
+            0x53 | 0x54 | 0xbb => {}
             0x35 => self.flush(),
             0x5b => return self.close(cdb),
             0xa1 if self.profile.can_blank() => self.blank(cdb[1] & 7 != 0),
@@ -461,9 +468,25 @@ impl State {
         self.incremental = !minimal;
     }
 
-    fn start_stop(&self, action: u8) -> Result<(), Sense> {
+    fn test_unit_ready(&mut self) -> Result<(), Sense> {
+        self.tray = match self.tray {
+            None | Some(Some(0)) => None,
+            Some(left) => {
+                self.tray = Some(left.map(|looks| looks - 1));
+                return Err(Sense::new(2, 0x3a, 2));
+            }
+        };
+        Ok(())
+    }
+
+    fn start_stop(&mut self, action: u8) -> Result<(), Sense> {
         if self.locked && action == 2 {
             return Err(Sense::new(5, 0x53, 2));
+        }
+        match action {
+            2 => self.tray = Some(self.pushed_in_after),
+            3 => self.tray = None,
+            _ => {}
         }
         Ok(())
     }

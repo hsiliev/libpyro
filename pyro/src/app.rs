@@ -21,8 +21,6 @@ pub trait Host {
     fn open(&self, path: &Path, config: &Config, exclusive: bool)
         -> Result<Drive<Self::Transport>>;
     /// A flag set when the user asks to stop.
-    /// Whether someone is at a terminal.
-    fn attended(&self) -> bool;
     fn cancel_flag(&self) -> &'static AtomicBool;
 }
 
@@ -244,7 +242,6 @@ pub fn main(
         input: Some(input),
         output: errors,
         yes: line.common.yes,
-        attended: host.attended(),
     };
     let result = execute(host, line, output, &mut console);
     let message = match result {
@@ -285,10 +282,6 @@ mod tests {
 
         fn open(&self, _: &Path, config: &Config, _: bool) -> Result<Drive<SimDrive>> {
             Drive::new(self.sim.clone(), config)
-        }
-
-        fn attended(&self) -> bool {
-            true
         }
 
         fn cancel_flag(&self) -> &'static AtomicBool {
