@@ -17,8 +17,9 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 
 ## Untested on hardware
 
-- [ ] DVD+R, dual layer discs, every kind of Blu-ray; DVD-R written in one
-      go (only sessions so far). On CD-R only two sessions of data have been
+- [ ] DVD+R, dual layer discs, every kind of Blu-ray; disc-at-once on DVD-R
+      (the drives tried take incremental writing, also for a disc pyro then
+      closes). On CD-R only two sessions of data have been
       written, not disc-at-once, audio or closing the disc. Overburning,
       the layer break and the spare areas of BD-RE and BD-R have only run on the
       simulator. BD-R format types 00h and 32h and subtype 1 are inferred from
