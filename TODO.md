@@ -10,9 +10,9 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 
 - [ ] Mutation testing: run it over the UDF, import and contents code, and the
       newer `image/dvdvideo.rs`, `image/compare.rs` and `grow.rs`.
-      Earlier runs left survivors in `sgio.rs` that are not yet sorted into
-      real gaps and harmless ones; those left in `burn.rs` and `mmc.rs` change
-      nothing a drive or disc would show. In `image/iso9660.rs` 27
+      Survivors left in `burn.rs` and `mmc.rs` change nothing a drive or disc
+      would show; those in `sgio.rs` need a real drive to test, since on
+      `/dev/null` the call always fails. In `image/iso9660.rs` 27
       are left: padding bytes, defaults for items that are not files and the
       arithmetic of `IsoImage::read` are the kinds not tested.
 - [ ] Without Rock Ridge, trees past the 8 levels or 255 character paths of
