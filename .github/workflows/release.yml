@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # An old runner, so the binary also runs where glibc is older.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Check that the tag matches the crate versions
+        run: |
+          for crate in libpyro pyro; do
+            version=$(cargo pkgid -p "$crate" | sed 's/.*[#@]//')
+            if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+              echo "::error::tag $GITHUB_REF_NAME, but $crate is version $version"
+              exit 1
+            fi
+          done
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          name=pyro-$version-x86_64-linux
+          mkdir -p "dist/$name"
+          cp target/release/pyro README.md LICENSE "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          cargo package -p libpyro --locked
+          cp "target/package/libpyro-$version.crate" dist/
+          cd dist && sha256sum ./*.tar.gz ./*.crate > SHA256SUMS
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.crate dist/SHA256SUMS \
+            --verify-tag --prerelease --title "$GITHUB_REF_NAME" --generate-notes
