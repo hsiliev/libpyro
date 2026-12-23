@@ -148,13 +148,24 @@ fn change<H: Host>(
     match command {
         Command::Burn(job) => return run::burn_disc(drive, &job, console, host.cancel_flag()),
         Command::Audio(job) => return run::audio_disc(drive, &job, console, host.cancel_flag()),
+        other => maintain(drive, other, console)?,
+    }
+    Ok(Outcome::Done)
+}
+
+/// The commands that write no files.
+fn maintain<T: Transport>(
+    drive: &mut Drive<T>,
+    command: Command,
+    console: &mut Console,
+) -> Result<()> {
+    match command {
         Command::Blank { full } => run::blank(drive, full, console),
         Command::Format { spare } => run::format(drive, spare, console),
         Command::Close => run::close(drive, console),
         Command::Eject => drive.eject(),
         _ => drive.reload().map(drop),
-    }?;
-    Ok(Outcome::Done)
+    }
 }
 
 fn say(output: &mut dyn Write, text: &str) -> Result<()> {

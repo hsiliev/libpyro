@@ -141,7 +141,13 @@ impl State {
             0x52 => self.check_track_number(be(&cdb[2..6]))?,
             _ => {}
         }
-        let reply = match (cdb[0], cdb[2] & 0x0f) {
+        let reply = self.answer(cdb)?;
+        Ok(put(out, &reply))
+    }
+
+    /// The reply to a command that reads no sectors.
+    fn answer(&mut self, cdb: &[u8]) -> Result<Vec<u8>, Sense> {
+        Ok(match (cdb[0], cdb[2] & 0x0f) {
             (0x43, 4) => atip(),
             (0x43, 5) => {
                 let length = (self.text.len() as u16 + 2).to_be_bytes();
@@ -153,8 +159,7 @@ impl State {
                 [&[0, 10, 0, 0, 0, 0, 0, 0][..], &layer].concat()
             }
             (opcode, _) => self.reply(opcode)?,
-        };
-        Ok(put(out, &reply))
+        })
     }
 
     /// The parameter data of a command that asks about the drive or disc.
