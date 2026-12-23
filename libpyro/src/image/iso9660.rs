@@ -1,6 +1,6 @@
 //! ISO 9660 level 3 (files over 4 GiB use several extents) with Joliet and
-//! Rock Ridge. Directory trees deeper than eight levels are kept as they are,
-//! without Rock Ridge relocation.
+//! Rock Ridge. With Rock Ridge, directories past the eight levels or the 255
+//! character paths of ISO 9660 are relocated in the primary tree.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use super::boot::{self, Boot};
 use super::dvdvideo;
 use super::names;
+use super::relocate::{self, Moved};
 use super::rockridge::{self, both16, both32};
 use super::tree::{Content, Meta, Node, Source};
 use crate::udf;
@@ -69,31 +70,33 @@ impl Default for Options {
     }
 }
 
-/// A node of the flattened tree. Directories come first, breadth first, so a
-/// directory's number in path tables is its index plus one.
-struct Item {
-    meta: Meta,
-    name: Vec<u8>,
-    parent: usize,
-    children: Vec<usize>,
-    directory: bool,
+/// A node of the flattened tree, breadth first: parents come before children.
+pub(super) struct Item {
+    pub(super) meta: Meta,
+    pub(super) name: Vec<u8>,
+    pub(super) parent: usize,
+    pub(super) children: Vec<usize>,
+    pub(super) directory: bool,
+    /// Set if the primary tree has this directory somewhere else.
+    pub(super) moved: Option<Moved>,
     link: Option<Vec<u8>>,
     file: Option<(Source, u64)>,
     /// Identifier in the ISO and Joliet trees.
-    ids: [Vec<u8>; 2],
+    pub(super) ids: [Vec<u8>; 2],
     /// Directory extent in each tree, or the file's data: (sector, bytes).
     extents: [(u32, u32); 2],
     data: u32,
 }
 
 impl Item {
-    fn new(node: &Node, name: Vec<u8>, parent: usize) -> Item {
+    pub(super) fn new(node: &Node, name: Vec<u8>, parent: usize) -> Item {
         Item {
             meta: node.meta,
             name,
             parent,
             children: Vec::new(),
             directory: matches!(node.content, Content::Directory(_)),
+            moved: None,
             link: match &node.content {
                 Content::Symlink(t) => Some(t.clone()),
                 _ => None,
@@ -149,6 +152,19 @@ fn name_items(items: &mut [Item]) {
             ];
         }
     }
+}
+
+/// Names the items and, for Rock Ridge, relocates the directories ISO 9660
+/// cannot have where they are. Returns the directory added for them.
+fn name_and_relocate(items: &mut Vec<Item>, rock_ridge: bool) -> Option<usize> {
+    name_items(items);
+    let added = rock_ridge.then(|| relocate::relocate(items)).flatten();
+    if added.is_some() {
+        // Again, so that the new directory has a name too.
+        name_items(items);
+    }
+    relocate::name_moved(items);
+    added
 }
 
 /// Civil date and time of a Unix time, UTC.
@@ -289,17 +305,73 @@ fn sector_runs(entries: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
 struct Builder {
     items: Vec<Item>,
     options: Options,
+    /// The directory the primary tree alone has, for those moved.
+    added: Option<usize>,
+}
+
+/// What a child is in the directory that lists it.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Plain,
+    /// Stands for a directory moved elsewhere.
+    Placeholder,
+    /// A directory moved here.
+    Arrived,
 }
 
 impl Builder {
+    /// Where `tree` moved directory `i`, if it did.
+    fn moved(&self, i: usize, tree: usize) -> Option<&Moved> {
+        let relocates = self.uses_rock_ridge(tree);
+        self.items[i].moved.as_ref().filter(|_| relocates)
+    }
+
+    /// What `tree` lists in directory `dir`.
+    fn listed(&self, dir: usize, tree: usize) -> Vec<(usize, Role)> {
+        let relocates = self.uses_rock_ridge(tree);
+        let here = self.items[dir].children.iter().copied();
+        let mut out: Vec<(usize, Role)> = here
+            .filter(|&c| relocates || Some(c) != self.added)
+            .map(|c| match self.moved(c, tree) {
+                Some(_) => (c, Role::Placeholder),
+                None => (c, Role::Plain),
+            })
+            .collect();
+        let arrived =
+            (0..self.items.len()).filter(|&c| self.moved(c, tree).is_some_and(|m| m.to == dir));
+        out.extend(arrived.map(|c| (c, Role::Arrived)));
+        out
+    }
+
+    fn id(&self, i: usize, role: Role, tree: usize) -> &[u8] {
+        match (role, &self.items[i].moved) {
+            (Role::Arrived, Some(moved)) => &moved.id,
+            _ => &self.items[i].ids[tree],
+        }
+    }
+
+    /// The listing of `dir`, ordered as records and path tables are.
+    fn sorted(&self, dir: usize, tree: usize) -> Vec<(usize, Role)> {
+        let mut out = self.listed(dir, tree);
+        out.sort_by(|a, b| self.id(a.0, a.1, tree).cmp(self.id(b.0, b.1, tree)));
+        out
+    }
+
+    /// The directory above `dir` in `tree`.
+    fn above(&self, dir: usize, tree: usize) -> usize {
+        self.moved(dir, tree)
+            .map_or(self.items[dir].parent, |m| m.to)
+    }
+
     fn rock_entries(&self, index: usize, name: Option<&[u8]>) -> Vec<Vec<u8>> {
         let item = &self.items[index];
         let links = if item.directory {
-            2 + item
-                .children
-                .iter()
-                .filter(|&&c| self.items[c].directory)
-                .count() as u32
+            // As the tree really is, but for the directory moved into.
+            let listed = match Some(index) == self.added {
+                true => self.listed(index, 0),
+                false => item.children.iter().map(|&c| (c, Role::Plain)).collect(),
+            };
+            2 + listed.iter().filter(|c| self.items[c.0].directory).count() as u32
         } else {
             1
         };
@@ -324,10 +396,8 @@ impl Builder {
     fn directory(&self, dir: usize, tree: usize, area: &mut Area) -> Vec<u8> {
         let mut out = Vec::new();
         self.own_records(dir, tree, area, &mut out);
-        let mut children = self.items[dir].children.clone();
-        children.sort_by(|&a, &b| self.items[a].ids[tree].cmp(&self.items[b].ids[tree]));
-        for c in children {
-            self.child_records(c, tree, area, &mut out);
+        for (c, role) in self.sorted(dir, tree) {
+            self.child_records(c, role, tree, area, &mut out);
         }
         out.resize(out.len().next_multiple_of(SECTOR), 0);
         out
@@ -339,12 +409,16 @@ impl Builder {
 
     /// The `.` and `..` records.
     fn own_records(&self, dir: usize, tree: usize, area: &mut Area, out: &mut Vec<u8>) {
-        for (id, target) in [(0u8, dir), (1, self.items[dir].parent)] {
-            let entries = if self.uses_rock_ridge(tree) {
+        for (id, target) in [(0u8, dir), (1, self.above(dir, tree))] {
+            let mut entries = if self.uses_rock_ridge(tree) {
                 self.own_entries(target, dir == 0 && id == 0)
             } else {
                 Vec::new()
             };
+            if id == 1 && self.moved(dir, tree).is_some() {
+                let was = self.items[self.items[dir].parent].extents[tree].0;
+                entries.push(rockridge::pl(was));
+            }
             let su = area.system_use(entries, 1);
             let t = &self.items[target];
             let r = record(&[id], t.extents[tree], DIRECTORY, t.meta.mtime, &su);
@@ -362,14 +436,25 @@ impl Builder {
     }
 
     /// The record of a child: several for a file of more than one extent.
-    fn child_records(&self, c: usize, tree: usize, area: &mut Area, out: &mut Vec<u8>) {
+    fn child_records(&self, c: usize, role: Role, tree: usize, area: &mut Area, out: &mut Vec<u8>) {
         let child = &self.items[c];
-        let id = &child.ids[tree];
+        let id = self.id(c, role, tree);
         let su = if self.uses_rock_ridge(tree) {
-            area.system_use(self.rock_entries(c, Some(&child.name)), id.len())
+            let mut entries = self.rock_entries(c, Some(&child.name));
+            match role {
+                Role::Plain => {}
+                Role::Placeholder => entries.push(rockridge::cl(child.extents[tree].0)),
+                Role::Arrived => entries.push(rockridge::re()),
+            }
+            area.system_use(entries, id.len())
         } else {
             Vec::new()
         };
+        if role == Role::Placeholder {
+            // A file as far as ISO 9660 goes, with nothing in it.
+            pack(out, &record(id, (0, 0), 0, child.meta.mtime, &su));
+            return;
+        }
         if child.directory {
             let r = record(id, child.extents[tree], DIRECTORY, child.meta.mtime, &su);
             pack(out, &r);
@@ -388,26 +473,25 @@ impl Builder {
     fn path_table(&self, tree: usize, big: bool) -> Vec<u8> {
         let mut out = Vec::new();
         // Path tables list directories by level, parent number and name.
-        let mut order = vec![0];
+        let mut order = vec![(0, Role::Plain)];
         let mut at = 0;
         while at < order.len() {
-            let mut children: Vec<usize> = self.items[order[at]]
-                .children
-                .iter()
-                .copied()
-                .filter(|&c| self.items[c].directory)
-                .collect();
-            children.sort_by(|&a, &b| self.items[a].ids[tree].cmp(&self.items[b].ids[tree]));
-            order.extend(children);
+            let below = self.sorted(order[at].0, tree).into_iter();
+            order.extend(
+                below.filter(|&(c, role)| self.items[c].directory && role != Role::Placeholder),
+            );
             at += 1;
         }
         let mut number = vec![0u16; self.items.len()];
-        for (n, &dir) in order.iter().enumerate() {
+        for (n, &(dir, role)) in order.iter().enumerate() {
             number[dir] = n as u16 + 1;
-            let item = &self.items[dir];
-            let id: &[u8] = if dir == 0 { &[0] } else { &item.ids[tree] };
-            let sector = item.extents[tree].0;
-            let parent = number[item.parent];
+            let id: &[u8] = if dir == 0 {
+                &[0]
+            } else {
+                self.id(dir, role, tree)
+            };
+            let sector = self.items[dir].extents[tree].0;
+            let parent = number[self.above(dir, tree)];
             out.extend([id.len() as u8, 0]);
             if big {
                 out.extend(sector.to_be_bytes());
@@ -538,9 +622,11 @@ impl Builder {
         }
     }
 
-    fn directories(&self) -> Vec<usize> {
+    /// The directories `tree` has.
+    fn directories(&self, tree: usize) -> Vec<usize> {
+        let relocates = self.uses_rock_ridge(tree);
         (0..self.items.len())
-            .filter(|&i| self.items[i].directory)
+            .filter(|&i| self.items[i].directory && (relocates || Some(i) != self.added))
             .collect()
     }
 
@@ -550,7 +636,7 @@ impl Builder {
         let mut sizes = vec![[0u32; 2]; self.items.len()];
         let mut area = Area::new(0);
         for &tree in self.trees() {
-            for d in self.directories() {
+            for d in self.directories(tree) {
                 sizes[d][tree] = self.directory(d, tree, &mut area).len() as u32;
             }
         }
@@ -581,7 +667,7 @@ impl Builder {
             at += 2 * size;
         }
         for &tree in self.trees() {
-            for d in self.directories() {
+            for d in self.directories(tree) {
                 self.items[d].extents[tree] = (address(start, at)?, sizes[d][tree]);
                 at += sectors_of(u64::from(sizes[d][tree]));
             }
@@ -706,10 +792,17 @@ impl Builder {
     }
 
     fn udf_tree(&self, start: u32, revision: udf::Revision) -> udf::Tree {
-        let nodes = self.items.iter().map(|item| udf::Node {
+        // The directory added for moved ones, at the end, is ISO 9660's alone.
+        let items = &self.items[..self.added.unwrap_or(self.items.len())];
+        let nodes = items.iter().map(|item| udf::Node {
             name: String::from_utf8_lossy(&item.name).into_owned(),
             parent: item.parent,
-            children: item.children.clone(),
+            children: item
+                .children
+                .iter()
+                .copied()
+                .filter(|&c| Some(c) != self.added)
+                .collect(),
             kind: match (&item.link, item.directory) {
                 (Some(target), _) => udf::NodeKind::Link(target.clone()),
                 (None, true) => udf::NodeKind::Directory,
@@ -863,7 +956,7 @@ impl Builder {
         self.path_tables(&mut head);
         let mut area = Area::new(layout.address(layout.area)?);
         for &tree in self.trees() {
-            for d in self.directories() {
+            for d in self.directories(tree) {
                 head.extend(self.directory(d, tree, &mut area));
             }
         }
@@ -917,10 +1010,11 @@ pub(super) fn build(root: Node, options: &Options) -> Result<IsoImage> {
     check_volume_id(options)?;
     let mut items = flatten(&root);
     check_items(&items, options)?;
-    name_items(&mut items);
+    let added = name_and_relocate(&mut items, options.rock_ridge);
     let mut builder = Builder {
         items,
         options: options.clone(),
+        added,
     };
     let (layout, files) = builder.layout()?;
     layout.address(layout.total)?;

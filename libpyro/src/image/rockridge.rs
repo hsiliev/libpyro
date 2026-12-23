@@ -32,6 +32,21 @@ pub(super) fn ce(sector: u32, offset: u32, len: u32) -> Vec<u8> {
     entry(b"CE", &payload)
 }
 
+/// Stands where a directory was, and points to where it went.
+pub(super) fn cl(sector: u32) -> Vec<u8> {
+    entry(b"CL", &both32(sector))
+}
+
+/// Points, from a moved directory's `..`, to where it was.
+pub(super) fn pl(sector: u32) -> Vec<u8> {
+    entry(b"PL", &both32(sector))
+}
+
+/// Marks the record of a directory that was moved here.
+pub(super) fn re() -> Vec<u8> {
+    entry(b"RE", &[])
+}
+
 /// Names the extension in use.
 pub(super) fn er() -> Vec<u8> {
     let id = b"RRIP_1991A";

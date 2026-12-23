@@ -12,8 +12,8 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
       newer `image/dvdvideo.rs`, `image/compare.rs` and `grow.rs`.
       Earlier runs left survivors in `burn.rs`, `mmc.rs`, `image/iso9660.rs`
       and `sgio.rs` that are not yet sorted into real gaps and harmless ones.
-- [ ] Deep directory trees: no Rock Ridge relocation on writing; trees past the
-      8 levels of ISO 9660 are written as they are.
+- [ ] Without Rock Ridge, trees past the 8 levels or 255 character paths of
+      ISO 9660 are written as they are.
 
 ## Untested on hardware
 

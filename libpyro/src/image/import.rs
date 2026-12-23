@@ -211,6 +211,8 @@ struct Import<'a, S: Sectors> {
     source: &'a mut S,
     names: Names,
     seen: HashSet<u32>,
+    /// Directories holding nothing but directories that were moved into them.
+    vacated: HashSet<u32>,
     entries: usize,
 }
 
@@ -311,17 +313,43 @@ impl<S: Sectors> Import<'_, S> {
             return Err(damaged());
         }
         let data = self.bytes(sector, size)?;
-        let mut children = BTreeMap::new();
-        for (r, total) in files(&data)? {
-            self.entries += 1;
-            if self.entries > MOST_ENTRIES {
-                return Err(damaged());
-            }
-            if let Some((name, node)) = self.node(&r, total, depth)? {
-                children.insert(name, node);
-            }
+        let (children, moved_in) = self.listing(&data, depth)?;
+        if moved_in && children.is_empty() {
+            self.vacated.insert(sector);
         }
         Ok(children)
+    }
+
+    /// What the records of one directory list, and whether directories were
+    /// moved into it.
+    fn listing(&mut self, data: &[u8], depth: usize) -> Result<(BTreeMap<Vec<u8>, Node>, bool)> {
+        let mut children = BTreeMap::new();
+        let mut moved_in = false;
+        for (r, total) in files(data)? {
+            self.count_entry()?;
+            match self.node(&r, total, depth)? {
+                Some(_) if self.left_by_relocation(&r, depth) => {}
+                Some((name, node)) => {
+                    children.insert(name, node);
+                }
+                None => moved_in = true,
+            }
+        }
+        Ok((children, moved_in))
+    }
+
+    /// What relocation made at the top is not part of the files.
+    fn left_by_relocation(&self, r: &Record, depth: usize) -> bool {
+        depth == 0 && self.vacated.contains(&r.sector)
+    }
+
+    /// Bounds what a damaged or hostile disc can make the reader keep.
+    fn count_entry(&mut self) -> Result<()> {
+        self.entries += 1;
+        if self.entries > MOST_ENTRIES {
+            return Err(damaged());
+        }
+        Ok(())
     }
 }
 
@@ -404,6 +432,7 @@ pub(super) fn read_session(source: &mut impl Sectors, start: u32) -> Result<Node
         source,
         names,
         seen: HashSet::new(),
+        vacated: HashSet::new(),
         entries: 0,
     };
     let children = import.directory(sector, size, 0)?;
@@ -471,6 +500,7 @@ mod tests {
             source: &mut std::io::Cursor::new(disc),
             names: Names::RockRidge,
             seen: HashSet::new(),
+            vacated: HashSet::new(),
             entries: 0,
         };
         let root = import.directory(1, SECTOR as u32, 0).unwrap();
@@ -481,7 +511,7 @@ mod tests {
         let deep = &root[b"deep".as_slice()];
         assert_eq!(children(deep), [b"a"]);
         assert_eq!((deep.meta.mode, deep.meta.uid), (0o040_700, 5));
-        assert!(children(&root[b"rr_moved".as_slice()]).is_empty());
+        assert!(!root.contains_key(b"rr_moved".as_slice()));
     }
 
     #[test]

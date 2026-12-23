@@ -6,7 +6,7 @@ use std::io::Read;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use libpyro::image::{Boot, IsoBuilder, IsoImage, Mbr, MbrStyle, Options};
+use libpyro::image::{Boot, Contents, IsoBuilder, IsoImage, Mbr, MbrStyle, Options};
 use libpyro::{Error, SECTOR};
 
 /// A scratch directory removed when the test ends.
@@ -127,6 +127,15 @@ fn link_target(entries: &[(Vec<u8>, Vec<u8>)]) -> Option<String> {
     found.then(|| parts.join("/"))
 }
 
+/// Where the `..` record of a moved directory says it was.
+fn parent_link(image: &[u8], sector: usize) -> Option<usize> {
+    let own = &image[sector * SECTOR..];
+    let up = &own[usize::from(own[0])..];
+    let mut entries = Vec::new();
+    system_use(image, &up[34..usize::from(up[0])], &mut entries);
+    entries.iter().find(|e| e.0 == b"PL").map(|e| le32(&e.1))
+}
+
 fn walk_dir(
     image: &[u8],
     tree: Tree,
@@ -177,7 +186,18 @@ fn walk_dir(
         };
         let path = format!("{prefix}/{name}");
         let (child, bytes) = (le32(&r[2..]), le32(&r[10..]));
-        if r[25] & 2 != 0 {
+        // A directory moved out of the way of the eight levels is listed where
+        // it was, not where it now is.
+        if entries.iter().any(|e| e.0 == b"RE") {
+            continue;
+        }
+        if let Some((_, link)) = entries.iter().find(|e| e.0 == b"CL") {
+            let moved = le32(link);
+            assert_eq!(parent_link(image, moved), Some(sector), "{path}");
+            out.insert(path.clone(), Entry::Dir);
+            let size = le32(&image[moved * SECTOR + 10..]);
+            walk_dir(image, tree, moved, size, &path, out);
+        } else if r[25] & 2 != 0 {
             out.insert(path.clone(), Entry::Dir);
             walk_dir(image, tree, child, bytes, &path, out);
         } else if let Some(target) = link_target(&entries) {
@@ -1035,5 +1055,112 @@ fn a_dvd_video_has_its_files_where_the_ifos_say() {
         builder.add(&d.0.join(source), "/").unwrap();
         let error = builder.build(&options).err().unwrap().to_string();
         assert!(error.contains(part), "{error}");
+    }
+}
+
+/// How many levels deep each directory of the primary path table is.
+fn levels(image: &[u8]) -> Vec<usize> {
+    let mut levels: Vec<usize> = Vec::new();
+    for (parent, _) in path_table(image, false) {
+        let above = levels.get(usize::from(parent) - 1).copied();
+        levels.push(above.map_or(1, |l| l + 1));
+    }
+    levels
+}
+
+#[test]
+fn directories_past_eight_levels_are_moved_for_iso_9660() {
+    let d = Dir::new("deep");
+    // Two chains, so that two directories of the same name are moved.
+    d.file(
+        "1/2/3/4/5/6/7/nine/10/11/12/13/14/15/16/17/18/file",
+        b"deep",
+    );
+    d.file("a/b/c/d/e/f/g/nine/file", b"other");
+    d.file("a/b/c/d/e/f/g/h", b"level eight");
+    symlink("file", d.0.join("a/b/c/d/e/f/g/nine/link")).unwrap();
+    let image = build(&d.0, &Options::default());
+
+    assert_eq!(levels(&image).into_iter().max(), Some(8));
+    // Joliet has no such limit: the tree as it is, but for symbolic links.
+    let mut logical: BTreeMap<String, Entry> = walk(&image, Tree::Joliet)
+        .into_iter()
+        .map(|(path, entry)| (path.trim_end_matches(";1").to_string(), entry))
+        .collect();
+    assert!(!logical.contains_key("/rr_moved"));
+    let link = "/a/b/c/d/e/f/g/nine/link".to_string();
+    assert!(logical.insert(link, Entry::Link("file".into())).is_some());
+    let mut rock = walk(&image, Tree::RockRidge);
+    assert_eq!(rock.remove("/rr_moved"), Some(Entry::Dir));
+    assert_eq!(rock, logical);
+
+    let listed: Vec<String> = Contents::open(std::io::Cursor::new(image), 0)
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|item| format!("/{}", item.path.display()))
+        .collect();
+    assert_eq!(listed, logical.keys().cloned().collect::<Vec<_>>());
+}
+
+#[test]
+fn paths_stay_within_the_255_characters_of_iso_9660() {
+    let d = Dir::new("long");
+    // Seven directories and a file, each name as long as ISO 9660 keeps.
+    let chain: Vec<String> = (1..=7).map(|n| format!("{n}").repeat(31)).collect();
+    d.file(
+        &format!("{}/{}.data", chain.join("/"), "f".repeat(26)),
+        b"long",
+    );
+    let image = build(&d.0, &Options::default());
+
+    // Identifiers and the separators between them, which is what is limited.
+    let longest = walk(&image, Tree::Iso).keys().map(|p| p.len() - 1).max();
+    assert!(longest <= Some(255), "{longest:?}");
+    let mut rock = walk(&image, Tree::RockRidge);
+    assert_eq!(rock.remove("/rr_moved"), Some(Entry::Dir));
+    assert!(rock.values().any(|e| *e == Entry::File(b"long".to_vec())));
+    assert_eq!(rock.len(), 8);
+}
+
+#[test]
+fn a_path_of_255_characters_stays_and_one_of_256_is_moved() {
+    let moved = |name: &str, file: String| {
+        let d = Dir::new(name);
+        // Seven directories and their separators: 224 characters.
+        let chain: Vec<String> = (1..=7).map(|n| format!("{n}").repeat(31)).collect();
+        d.file(&format!("{}/{file}", chain.join("/")), b"x");
+        let image = build(&d.0, &Options::default());
+        walk(&image, Tree::RockRidge).contains_key("/rr_moved")
+    };
+    // With `;1`, identifiers of 31 and 32 characters.
+    assert!(!moved("path-255", format!("{}.dat", "f".repeat(25))));
+    assert!(moved("path-256", format!("{}.dat", "f".repeat(26))));
+}
+
+#[test]
+fn what_is_already_called_rr_moved_is_left_alone() {
+    // A directory of that name takes the moved ones; a file of that name
+    // makes pyro choose another.
+    for (name, own, used) in [
+        ("dir", "rr_moved/mine", "/rr_moved"),
+        ("file", "rr_moved", "/rr_moved_"),
+    ] {
+        let d = Dir::new(&format!("taken-{name}"));
+        d.file("z/1/2/3/4/5/6/nine/file", b"deep");
+        d.file(own, b"mine");
+        let image = build(&d.0, &Options::default());
+
+        assert_eq!(levels(&image).into_iter().max(), Some(8), "{name}");
+        let rock = walk(&image, Tree::RockRidge);
+        assert_eq!(rock.get(used), Some(&Entry::Dir), "{name}");
+        assert_eq!(
+            rock.get(&format!("/{own}")),
+            Some(&Entry::File(b"mine".to_vec()))
+        );
+        let listed = Contents::open(std::io::Cursor::new(image), 0).unwrap();
+        let has = |path: &str| listed.entries().iter().any(|i| i.path == Path::new(path));
+        assert!(has(own) && has("z/1/2/3/4/5/6/nine/file"), "{name}");
+        assert!(!has("rr_moved_"), "{name}");
     }
 }

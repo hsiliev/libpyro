@@ -8,6 +8,7 @@ mod dvdvideo;
 mod import;
 mod iso9660;
 mod names;
+mod relocate;
 mod rockridge;
 mod tree;
 
