@@ -4,7 +4,7 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 
 ## Features
 
-- [ ] Layer break on DVD-R DL (only DVD+R DL so far).
+- [ ] `Layer break on DVD-R DL (only DVD+R DL so far).`
 
 ## Quality
 
@@ -28,8 +28,10 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
       simulator. BD-R format types 00h and 32h and subtype 1 are inferred from
       what libburn does.
 - [ ] Adding to a BD-RE.
-- [ ] Booting a computer from a pyro disc, or a hybrid image from a USB stick
-      (checked with `xorriso` and `fdisk` only).
+- [x] Booting a computer from a pyro disc: a bootable DVD works (owner,
+      2026-12-23; BIOS or UEFI not recorded).
+- [ ] Booting a hybrid image from a USB stick (checked with `xorriso` and
+      `fdisk` only).
 - [ ] Audio CD and its CD-TEXT in a stand-alone player.
 - [ ] A `--dvd-video` disc in a stand-alone DVD player.
 - [ ] A `--bd-video` disc in a Blu-ray player; whether a player also wants
