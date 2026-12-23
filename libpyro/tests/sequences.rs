@@ -315,6 +315,8 @@ fn levels(buffer_mib: u16, source: &mut (dyn std::io::Read + Send)) -> Vec<u8> {
         &mut |p| {
             if let Progress::Writing { buffer, .. } = p {
                 levels.push(buffer);
+                // The drive is slower than the source on any machine.
+                std::thread::sleep(Duration::from_millis(5));
             }
         },
     )
