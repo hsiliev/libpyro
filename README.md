@@ -19,7 +19,8 @@ tested only against a simulated drive.
 - burn WAV files to an audio CD, with or without pauses between tracks
 - blank and format rewritable discs
 - verify a disc against what was sent to it
-- build ISO 9660 images with Joliet and Rock Ridge, optionally with UDF 1.02
+- build ISO 9660 images with Joliet and Rock Ridge, optionally with UDF 1.02,
+  2.50 or 2.60
   over the same files, and burn them without an image file
 - add files and keep the earlier ones: a new session on CD, DVD-R, DVD+R and
   BD-R, or a grown volume on rewritable DVD and Blu-ray. UDF can be added this
@@ -29,13 +30,13 @@ tested only against a simulated drive.
 - list, extract and check the files of a disc or image, or compare them with a
   directory
 - read UDF volumes, including packet-written discs with virtual or sparable
-  partitions (not yet the metadata layout of UDF 2.50)
+  partitions, and the metadata partition of UDF 2.50 and 2.60
 - write a DVD-Video (`--dvd-video`), its files where a player looks for them
 - overburn a CD, set the layer break of a DVD+R DL and choose the spare areas
   of a BD-RE (none of these tried on a real disc)
 - read per-drive settings from `<vendor>/<product>.toml` files (see below)
 
-Not yet: Blu-ray video, and UDF 2.50 and later. pyro lays out a DVD-Video from
+Not yet: Blu-ray video. pyro lays out a DVD-Video from
 a finished `VIDEO_TS` folder; it does not convert video.
 
 ## Audio files
@@ -75,6 +76,7 @@ pyro audio --title "Album" *.wav         # the same with CD-TEXT
 pyro burn --layer-break 2000000 dir/     # where a DVD+R DL changes layer
 pyro format --spare none                 # a BD-RE without spare areas
 pyro iso -o backup.iso photos            # build an image only
+pyro burn --udf-version 2.50 films/       # with UDF 2.50
 pyro check                               # read every file of the disc
 pyro check --against photos              # compare the disc with a directory
 pyro blank                               # erase a CD-RW or DVD-RW

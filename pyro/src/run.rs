@@ -586,7 +586,7 @@ mod tests {
             source,
             volume: "TEST".into(),
             joliet: true,
-            udf: false,
+            udf: None,
             dvd_video: false,
             boot: Default::default(),
             append: false,

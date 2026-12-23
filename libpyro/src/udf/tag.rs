@@ -15,17 +15,30 @@ fn checksum(tag: &[u8]) -> u8 {
     skipped.fold(0, |sum, b| sum.wrapping_add(*b.1))
 }
 
+/// Fills the tag of a descriptor as UDF up to 1.50 has it.
+#[cfg(test)]
+pub(crate) fn seal(descriptor: &mut [u8], id: u16, location: u32) {
+    seal_version(descriptor, id, location, 2);
+}
+
 /// Fills the tag of a descriptor: identifier, version, location and both
 /// checksums over `descriptor`.
-pub(crate) fn seal(descriptor: &mut [u8], id: u16, location: u32) {
+pub(crate) fn seal_version(descriptor: &mut [u8], id: u16, location: u32, version: u16) {
     let body = descriptor.len() - 16;
     let crc = crc16(&descriptor[16..]);
     let tag = &mut descriptor[..16];
     tag[..2].copy_from_slice(&id.to_le_bytes());
-    tag[2..4].copy_from_slice(&2u16.to_le_bytes()); // UDF up to 1.50
+    tag[2..4].copy_from_slice(&version.to_le_bytes());
     tag[4..8].fill(0);
     tag[8..10].copy_from_slice(&crc.to_le_bytes());
     tag[10..12].copy_from_slice(&(body as u16).to_le_bytes());
+    tag[12..16].copy_from_slice(&location.to_le_bytes());
+    tag[4] = checksum(tag);
+}
+
+/// Says that a descriptor is now at `location`.
+pub(crate) fn relocate(descriptor: &mut [u8], location: u32) {
+    let tag = &mut descriptor[..16];
     tag[12..16].copy_from_slice(&location.to_le_bytes());
     tag[4] = checksum(tag);
 }

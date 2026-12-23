@@ -88,7 +88,7 @@ fn image(source: &Path, options: &Options) -> Vec<u8> {
 
 fn each_kind() -> [(&'static str, Options); 2] {
     let udf = Options {
-        udf: true,
+        udf: Some(libpyro::udf::Revision::V102),
         ..Options::default()
     };
     [("iso", Options::default()), ("udf", udf)]

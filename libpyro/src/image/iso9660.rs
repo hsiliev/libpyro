@@ -30,8 +30,8 @@ pub struct Options {
     pub created: i64,
     /// Address the image will be written to, for a later session.
     pub start: u32,
-    /// Also describe the files with UDF 1.02, sharing their data.
-    pub udf: bool,
+    /// Also describe the files with UDF of this revision, sharing their data.
+    pub udf: Option<udf::Revision>,
     /// Place the files of VIDEO_TS where a DVD-Video player looks for them.
     /// Needs `udf`.
     pub dvd_video: bool,
@@ -50,7 +50,7 @@ impl Default for Options {
             rock_ridge: true,
             created,
             start: 0,
-            udf: false,
+            udf: None,
             dvd_video: false,
             boot: Boot::default(),
         }
@@ -557,9 +557,10 @@ impl Builder {
             .collect();
         let boot = u64::from(self.options.boot.wanted());
         let mut at = 16 + self.trees().len() as u64 + boot + 1;
-        if self.options.udf {
+        if let Some(revision) = self.options.udf {
             // The UDF volume descriptors and tree come before the ISO tables.
-            at = u64::from(udf::PARTITION) + u64::from(self.udf_tree(start).blocks());
+            let tree = self.udf_tree(start, revision);
+            at = u64::from(udf::PARTITION) + u64::from(tree.blocks());
         }
         let mut tables = Vec::new();
         for &len in &table_len {
@@ -577,7 +578,7 @@ impl Builder {
         let catalog = self.options.boot.wanted().then_some(area + area_sectors);
         let (files, end) = self.place_files(area + area_sectors + boot)?;
         // UDF needs one more sector for its second anchor.
-        let anchor = u64::from(self.options.udf);
+        let anchor = u64::from(self.options.udf.is_some());
         let layout = Layout {
             tables,
             table_len,
@@ -692,7 +693,7 @@ impl Builder {
         kept.fold(start.saturating_add(udf::PARTITION), u32::min)
     }
 
-    fn udf_tree(&self, start: u32) -> udf::Tree {
+    fn udf_tree(&self, start: u32, revision: udf::Revision) -> udf::Tree {
         let nodes = self.items.iter().map(|item| udf::Node {
             name: String::from_utf8_lossy(&item.name).into_owned(),
             parent: item.parent,
@@ -709,18 +710,28 @@ impl Builder {
             owner: (item.meta.uid, item.meta.gid),
             time: item.meta.mtime,
         });
-        let first = start.saturating_add(udf::PARTITION) - self.udf_partition(start);
-        udf::Tree::new(nodes.collect(), first)
+        let address = start.saturating_add(udf::PARTITION);
+        let first = address - self.udf_partition(start);
+        udf::Tree::new(nodes.collect(), first, address, revision)
     }
 
-    fn udf_info(&self, layout: &Layout) -> Result<udf::Info> {
+    fn udf_info(&self, layout: &Layout, revision: udf::Revision) -> Result<udf::Info> {
         Ok(udf::Info {
+            revision,
             volume_id: self.options.volume_id.clone(),
             created: self.options.created,
             start: layout.start,
             partition: self.udf_partition(layout.start),
             sectors: u32::try_from(layout.total)
                 .map_err(|_| Error::Input("the image is too large".into()))?,
+        })
+    }
+
+    /// What ends the image after the last file: with UDF, its second anchor.
+    fn tail(&self, layout: &Layout) -> Result<Vec<u8>> {
+        Ok(match self.options.udf {
+            Some(revision) => self.udf_info(layout, revision)?.last_anchor(),
+            None => Vec::new(),
         })
     }
 
@@ -841,9 +852,9 @@ impl Builder {
 
     fn metadata(&self, layout: &Layout) -> Result<Vec<u8>> {
         let mut head = self.volume_descriptors(layout)?;
-        if self.options.udf {
-            let tree = self.udf_tree(layout.start);
-            tree.write(&self.udf_info(layout)?, &mut head);
+        if let Some(revision) = self.options.udf {
+            let tree = self.udf_tree(layout.start, revision);
+            tree.write(&self.udf_info(layout, revision)?, &mut head);
         }
         self.path_tables(&mut head);
         let mut area = Area::new(layout.address(layout.area)?);
@@ -862,8 +873,8 @@ impl Builder {
 }
 
 fn check_items(items: &[Item], options: &Options) -> Result<()> {
-    if options.dvd_video && !options.udf {
-        return Err(Error::Input("a DVD-Video needs UDF".into()));
+    if options.dvd_video && options.udf != Some(udf::Revision::V102) {
+        return Err(Error::Input("a DVD-Video needs UDF 1.02".into()));
     }
     if items.iter().filter(|i| i.directory).count() > usize::from(u16::MAX) {
         return Err(Error::Input("too many directories".into()));
@@ -882,11 +893,7 @@ pub(super) fn build(root: Node, options: &Options) -> Result<IsoImage> {
     };
     let (layout, files) = builder.layout()?;
     layout.address(layout.total)?;
-    let tail = if options.udf {
-        builder.udf_info(&layout)?.last_anchor()
-    } else {
-        Vec::new()
-    };
+    let tail = builder.tail(&layout)?;
     Ok(IsoImage {
         head: builder.metadata(&layout)?,
         patches: builder.patches()?,

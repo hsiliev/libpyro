@@ -28,6 +28,7 @@
 | UDF | The file system of DVD and Blu-ray discs (ECMA-167, profiled by OSTA) |
 | Bridge | An image with both ISO 9660 and UDF describing the same file data |
 | Anchor | The descriptor at sector 256 of a session from which a UDF volume is found |
+| Metadata partition | From UDF 2.50, a file of the partition that holds the file set, file entries and directories; a second entry for it is its mirror |
 | Partition | The part of a UDF volume that holds files; its blocks are counted from its start |
 | File entry | The UDF record of one file or directory: its size, times and extents |
 | El Torito | The way a disc says which of its files a computer boots from |

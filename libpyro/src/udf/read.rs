@@ -784,7 +784,7 @@ mod tests {
         let mut builder = IsoBuilder::new();
         builder.add(&dir, "/").unwrap();
         let options = Options {
-            udf: true,
+            udf: Some(crate::udf::Revision::V102),
             joliet: false,
             rock_ridge: false,
             ..Options::default()
@@ -827,7 +827,7 @@ mod tests {
         let mut builder = IsoBuilder::new();
         builder.add(&dir, "/").unwrap();
         let options = Options {
-            udf: true,
+            udf: Some(crate::udf::Revision::V102),
             joliet: false,
             rock_ridge: false,
             ..Options::default()

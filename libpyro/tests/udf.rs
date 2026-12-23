@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use libpyro::image::{IsoBuilder, Options};
-use libpyro::udf::{Entry, Kind, Sectors, Volume};
+use libpyro::udf::{Entry, Kind, Revision, Sectors, Volume};
 
 struct Dir(PathBuf);
 
@@ -146,9 +146,10 @@ fn reads_what_pyro_wrote() {
     wanted.insert("/sub/".into(), Vec::new());
     wanted.insert("/sub/deeper/".into(), Vec::new());
 
-    for start in [0, 5000] {
+    let revisions = [Revision::V102, Revision::V250, Revision::V260];
+    for (revision, start) in revisions.iter().flat_map(|&r| [(r, 0), (r, 5000)]) {
         let options = Options {
-            udf: true,
+            udf: Some(revision),
             volume_id: "BRIDGE".into(),
             start,
             ..Options::default()
@@ -169,7 +170,13 @@ fn reads_what_pyro_wrote() {
         let recognition: Vec<&[u8]> = (19..22)
             .map(|s| &bytes[s * 2048 + 1..s * 2048 + 6])
             .collect();
-        assert_eq!(recognition, [b"BEA01", b"NSR02", b"TEA01"]);
+        // UDF 2.00 brought the third edition of ECMA-167.
+        let (nsr, tag_version) = match revision {
+            Revision::V102 => (b"NSR02", 2),
+            _ => (b"NSR03", 3),
+        };
+        assert_eq!(recognition, [b"BEA01", nsr, b"TEA01"]);
+        assert_eq!(bytes[256 * 2048 + 2], tag_version, "{revision:?}");
         // The second anchor is in the last sector.
         let last = &bytes[bytes.len() - 2048..];
         assert_eq!(last[..2], [2, 0]);
@@ -179,5 +186,41 @@ fn reads_what_pyro_wrote() {
             u32::from_le_bytes(at),
             start + (bytes.len() / 2048 - 1) as u32
         );
+    }
+}
+
+/// 7-Zip reads metadata partitions on its own account.
+#[test]
+fn another_reader_reads_udf_2() {
+    let dir = Dir::new("seven");
+    let content = |n: usize| (0..n).map(|i| (i % 249) as u8).collect::<Vec<_>>();
+    fs::write(dir.0.join("tree/sub/deeper/big.bin"), content(100_000)).unwrap();
+    fs::write(dir.0.join("tree/one"), content(1)).unwrap();
+    for n in 0..80 {
+        let name = format!("tree/sub/a-file-with-a-rather-long-name-number-{n:03}");
+        fs::write(dir.0.join(name), "x").unwrap();
+    }
+    for revision in [Revision::V250, Revision::V260] {
+        let options = Options {
+            udf: Some(revision),
+            ..Options::default()
+        };
+        let image = dir.0.join("out.iso");
+        fs::write(&image, build(&dir.0.join("tree"), &options)).unwrap();
+        let out = dir.0.join(format!("out-{revision:?}"));
+        let made = Command::new("7z")
+            .args(["x", "-tudf", "-bso0", &format!("-o{}", out.display())])
+            .arg(&image)
+            .status();
+        let Ok(made) = made else {
+            eprintln!("skipped: 7z is not available");
+            return;
+        };
+        assert!(made.success(), "{revision:?}");
+        for name in ["one", "sub/deeper/big.bin"] {
+            let found = fs::read(out.join(name)).unwrap();
+            assert_eq!(found, fs::read(dir.0.join("tree").join(name)).unwrap());
+        }
+        assert_eq!(fs::read_dir(out.join("sub")).unwrap().count(), 81);
     }
 }

@@ -54,6 +54,7 @@ For burn:
   --volume NAME      name of the disc (PYRO)
   --no-joliet        leave out the Joliet names
   --udf              add a UDF 1.02 file system over the same data
+  --udf-version V    the same with UDF 1.02, 2.50 (Blu-ray video) or 2.60
   --dvd-video        a DVD-Video: place the files of VIDEO_TS for players
   --boot PATH        make the disc bootable by a BIOS; PATH is in the image
   --efi-boot PATH    the same for UEFI; PATH is a FAT image holding the loader

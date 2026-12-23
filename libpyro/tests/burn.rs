@@ -329,7 +329,7 @@ fn add(d: &mut Drive<SimDrive>, source: &Path, udf: bool, first: bool) -> libpyr
     let mut builder = IsoBuilder::new();
     builder.add(source, "/").unwrap();
     let mut options = libpyro::image::Options {
-        udf,
+        udf: udf.then_some(libpyro::udf::Revision::V250),
         ..Default::default()
     };
     if !first {
@@ -432,7 +432,7 @@ fn a_rewritable_disc_grows_and_keeps_its_files() {
                 } else {
                     0
                 },
-                udf: n == 0,
+                udf: (n == 0).then_some(libpyro::udf::Revision::V102),
                 ..Default::default()
             };
             let (bytes, sectors) = whole(builder, &options);

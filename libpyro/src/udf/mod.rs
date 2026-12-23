@@ -2,6 +2,7 @@
 
 mod partition;
 mod read;
+mod revision;
 pub(crate) mod tag;
 mod write;
 
@@ -14,4 +15,5 @@ pub(crate) const RECOGNITION: [&[u8]; 4] = [b"BEA01", b"NSR02", b"NSR03", b"TEA0
 
 pub(crate) use read::unix_time;
 pub use read::{Entry, Extent, Kind, Sectors, Volume};
+pub use revision::Revision;
 pub(crate) use write::{Info, Node, NodeKind, Tree, PARTITION};

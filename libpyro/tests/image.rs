@@ -708,18 +708,26 @@ fn a_new_session_keeps_the_earlier_files() {
 
     // The same through UDF, whether or not the first session had it: then
     // its files are below the place a partition usually starts.
-    for first_udf in [true, false] {
+    use libpyro::udf::Revision::{V102, V250};
+    let cases = [Some(V102), None]
+        .into_iter()
+        .flat_map(|f| [(f, V102), (f, V250)]);
+    for (first_udf, revision) in cases {
         let first = Options {
             udf: first_udf,
             ..options.clone()
         };
         let second = Options {
-            udf: true,
+            udf: Some(revision),
             ..options.clone()
         };
         let (disc, start) =
             two_sessions_with(&d.0.join("first"), &d.0.join("second"), &first, &second);
-        assert_eq!(through_udf(&d, &disc, start), expected, "{first_udf}");
+        assert_eq!(
+            through_udf(&d, &disc, start),
+            expected,
+            "{first_udf:?} {revision:?}"
+        );
         assert!(disc.len() / SECTOR - start < 400);
     }
 }
@@ -986,7 +994,7 @@ fn a_dvd_video_has_its_files_where_the_ifos_say() {
     d.file("disc/VIDEO_TS/VTS_01_1.VOB", &[3; 20 * SECTOR]);
     d.file("disc/extra.txt", b"extra");
     let options = Options {
-        udf: true,
+        udf: Some(libpyro::udf::Revision::V102),
         dvd_video: true,
         ..Options::default()
     };
@@ -1011,7 +1019,7 @@ fn a_dvd_video_has_its_files_where_the_ifos_say() {
     for (options, part) in [
         (
             Options {
-                udf: false,
+                udf: None,
                 ..options.clone()
             },
             "UDF",

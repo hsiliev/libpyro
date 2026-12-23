@@ -108,7 +108,7 @@ fn move_anchor<T: Transport>(drive: &mut Drive<T>, new: &[u8]) -> Result<()> {
         .get(from..from + SECTOR)
         .ok_or_else(|| Error::Input("the image ends before its anchor".into()))?;
     block[..SECTOR].copy_from_slice(anchor);
-    tag::seal(&mut block[..512], udf::ANCHOR_TAG, udf::ANCHOR);
+    tag::relocate(&mut block, udf::ANCHOR);
     replace(drive, udf::ANCHOR, &block)
 }
 
