@@ -556,7 +556,12 @@ fn prepare<T: Transport>(drive: &mut Drive<T>, plan: &Plan, options: &Options) -
     if plan.method == Method::DvdDiscAtOnce {
         drive.mmc.reserve_track(plan.sectors)?;
     }
-    if plan.method == Method::CdTrackAtOnce && drive.settings.send_opc == Some(true) {
+    calibrate(drive, plan.method)
+}
+
+/// Calibrates the laser before a CD, if the drive's settings ask for it.
+fn calibrate<T: Transport>(drive: &mut Drive<T>, method: Method) -> Result<()> {
+    if method == Method::CdTrackAtOnce && drive.settings.send_opc == Some(true) {
         drive.mmc.send_opc()?;
     }
     Ok(())
