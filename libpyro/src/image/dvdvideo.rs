@@ -298,4 +298,17 @@ pub(crate) mod tests {
         let error = arranged(&early).unwrap_err().to_string();
         assert!(error.contains("VTS_01 starts inside"), "{error}");
     }
+
+    #[test]
+    fn only_the_titles_the_table_counts_are_looked_up() {
+        let mut d = manager();
+        // An entry for set 2 after the one title the table counts.
+        d[SECTOR + 8 + TITLE + 6] = 2;
+        assert_eq!(title_set_start(&d, 1).unwrap(), Some(25));
+        assert_eq!(title_set_start(&d, 2).unwrap(), None);
+        // A table of no titles, with nothing after its header.
+        d[SECTOR + 1] = 0;
+        d.truncate(SECTOR + 8);
+        assert_eq!(title_set_start(&d, 1).unwrap(), None);
+    }
 }

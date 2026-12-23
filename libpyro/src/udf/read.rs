@@ -1010,4 +1010,57 @@ mod tests {
             .to_string();
         assert!(error.contains("metadata"), "{error}");
     }
+
+    #[test]
+    fn link_targets_are_read() {
+        // A name is preceded by how it is compressed: 8 bits a character.
+        let part = |kind: u8, name: &str| {
+            let text = [&[8][..], name.as_bytes()].concat();
+            let text = if name.is_empty() { Vec::new() } else { text };
+            [&[kind, text.len() as u8, 0, 0][..], &text].concat()
+        };
+        assert_eq!(link_target(&[part(1, ""), part(5, "a")].concat()), "/a");
+        assert_eq!(link_target(&[part(5, "a"), part(3, "")].concat()), "a/..");
+    }
+
+    #[test]
+    fn the_table_of_udf_1_50_ends_with_its_name() {
+        let entries = [7u32.to_le_bytes(), 9u32.to_le_bytes()].concat();
+        // The entry identifier, then the previous table's address.
+        let trailer = [&[0][..], b"*UDF Virtual Alloc Tbl", &[0; 13]].concat();
+        let table = [entries.clone(), trailer].concat();
+        assert_eq!(table_entries(0, &table), Some(vec![7, 9]));
+        assert_eq!(table_entries(0, &[entries, vec![0; 36]].concat()), None);
+    }
+
+    #[test]
+    fn a_run_of_blocks_ends_where_its_bytes_do() {
+        let mut source = Cursor::new(Vec::new());
+        let volume = Volume {
+            source: &mut source,
+            partitions: vec![Partition::Physical { start: 5 }],
+            name: String::new(),
+            root: Address::default(),
+        };
+        let mut extents = Vec::new();
+        let at = Address {
+            partition: 0,
+            block: 1,
+        };
+        volume.recorded_runs(at, 5000, &mut extents).unwrap();
+        let found: Vec<_> = extents.iter().map(|e| (e.sector, e.bytes)).collect();
+        assert_eq!(found, [(Some(6), 5000)]);
+    }
+
+    #[test]
+    fn a_month_of_zero_counts_as_january() {
+        assert_eq!(unix_time((1970, 0, 1), (0, 0, 0)), 0);
+    }
+
+    #[test]
+    fn a_source_that_ends_before_the_anchor_holds_no_volume() {
+        let mut source = Cursor::new(vec![0; ANCHOR_AT as usize * SECTOR]);
+        let error = anchor(&mut source, 0).unwrap_err().to_string();
+        assert_eq!(error, no_volume().to_string());
+    }
 }

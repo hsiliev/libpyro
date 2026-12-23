@@ -146,3 +146,22 @@ fn content<S: Sectors>(
         Err(e) => Err(e),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_ends_early_differs() {
+        let path = std::env::temp_dir().join(format!("pyro-same-{}", std::process::id()));
+        fs::write(&path, b"a").unwrap();
+        let mut same = Same {
+            file: File::open(&path).unwrap(),
+            same: true,
+            failed: None,
+        };
+        same.write_all(b"ab").unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(!same.same && same.failed.is_none());
+    }
+}

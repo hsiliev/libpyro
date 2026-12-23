@@ -420,4 +420,20 @@ mod tests {
             Path::new("x/..a")
         );
     }
+
+    #[test]
+    fn a_missing_disc_is_not_a_file_that_cannot_be_read() {
+        let scsi = |sense| {
+            Error::Scsi(crate::scsi::ScsiError {
+                opcode: 0x28,
+                sense,
+                detail: String::new(),
+            })
+        };
+        let sense = |key, asc| Some(crate::scsi::Sense::new(key, asc, 0));
+        assert!(is_read_failure(&scsi(sense(3, 0x11))));
+        assert!(!is_read_failure(&scsi(sense(2, 0x3a))));
+        assert!(!is_read_failure(&scsi(None)));
+        assert!(!is_read_failure(&Error::Input("no".into())));
+    }
 }

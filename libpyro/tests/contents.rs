@@ -322,3 +322,33 @@ fn a_disc_is_compared_with_the_directory_it_was_made_from() {
         assert!(error.contains(part), "{directory}: {error}");
     }
 }
+
+#[test]
+fn a_udf_tree_is_read_down_to_64_levels() {
+    let udf = &each_kind()[1].1;
+    // `levels` directories inside one another, the last holding a file.
+    let opened = |levels: usize| {
+        let source = Dir::new(&format!("deep-{levels}"));
+        source.file(&format!("{}f", "d/".repeat(levels)), b"x");
+        Contents::open(Cursor::new(image(&source.0, udf)), 0).map(|c| c.entries().len())
+    };
+    assert_eq!(opened(63).unwrap(), 64);
+    assert!(opened(64).is_err());
+}
+
+#[test]
+fn progress_counts_a_file_that_was_not_read() {
+    let source = source("progress");
+    let bytes = image(&source.0, &Options::default());
+    let changed = self::source("progress-changed");
+    // Another length, so the disc's content is not looked at.
+    changed.file("sub/Ünïcode – файл", b"short");
+    let mut contents = Contents::open(Cursor::new(bytes), 0).unwrap();
+    let mut seen = (0, 0);
+    contents
+        .compare(&changed.0, &AtomicBool::new(false), &mut |done, total| {
+            seen = (done, total)
+        })
+        .unwrap();
+    assert_eq!(seen.0, seen.1);
+}

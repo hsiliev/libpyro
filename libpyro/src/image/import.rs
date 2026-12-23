@@ -544,4 +544,105 @@ mod tests {
         // One hour east of Greenwich.
         assert_eq!(time(&[70, 1, 1, 1, 0, 0, 4]), 0);
     }
+
+    fn import(disc: Vec<u8>, names: Names) -> Import<'static, std::io::Cursor<Vec<u8>>> {
+        Import {
+            source: Box::leak(Box::new(std::io::Cursor::new(disc))),
+            names,
+            seen: HashSet::new(),
+            vacated: HashSet::new(),
+            entries: 0,
+        }
+    }
+
+    /// A disc with one directory per sector, from sector 1 on.
+    fn disc(directories: &[Vec<u8>]) -> Vec<u8> {
+        let mut disc = vec![0; (directories.len() + 1) * SECTOR];
+        for (n, records) in directories.iter().enumerate() {
+            disc[(n + 1) * SECTOR..][..records.len()].copy_from_slice(records);
+        }
+        disc
+    }
+
+    #[test]
+    fn only_the_short_modification_time_is_read() {
+        let stamp = |day| [70, 1, day, 0, 0, 0, 0];
+        // Creation, then modification: the second stamp is the one wanted.
+        for (flags, expected) in [(0x02, Some(0)), (0x03, Some(86_400))] {
+            let mut rock = RockRidge::default();
+            rock.times(&[&[flags][..], &stamp(1), &stamp(2)].concat());
+            assert_eq!(rock.time, expected, "{flags:#x}");
+        }
+        for flags in [0x01, 0x82] {
+            let mut rock = RockRidge::default();
+            rock.times(&[&[flags][..], &stamp(1), &stamp(2)].concat());
+            assert_eq!(rock.time, None, "{flags:#x}");
+        }
+    }
+
+    #[test]
+    fn link_components_are_joined_as_stored() {
+        let target = |components: &[u8]| {
+            let mut rock = RockRidge::default();
+            rock.components(components);
+            rock.link.unwrap()
+        };
+        // A component split in two, then the parent, which has no text.
+        let split = [1, 1, b'a', 0, 1, b'b', 4, 0];
+        assert_eq!(target(&split), b"ab/..");
+    }
+
+    #[test]
+    fn without_rock_ridge_the_modes_are_the_plain_ones() {
+        let records = [entry(b"D", 2, DIRECTORY, &[]), entry(b"F.TXT;1", 7, 0, &[])];
+        let empty = entry(&[0], 2, DIRECTORY, &[]);
+        let mut import = import(disc(&[records.concat(), empty]), Names::Iso);
+        let root = import.directory(1, SECTOR as u32, 0).unwrap();
+        // An empty directory stays, and the version number goes.
+        let modes: Vec<_> = root
+            .iter()
+            .map(|(name, n)| (name.as_slice(), n.meta.mode, n.meta.uid, n.meta.gid))
+            .collect();
+        assert_eq!(
+            modes,
+            [
+                (&b"D"[..], Meta::DIRECTORY.mode, 0, 0),
+                (&b"F.TXT"[..], 0o100_644, 0, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_moved_directory_without_attributes_is_a_directory() {
+        let inside = entry(&[0], 1, DIRECTORY, &[]);
+        let mut import = import(disc(&[inside]), Names::RockRidge);
+        assert_eq!(import.moved(1, 0).unwrap().meta.mode, Meta::DIRECTORY.mode);
+    }
+
+    #[test]
+    fn a_tree_that_loops_or_goes_too_deep_is_refused() {
+        let looped = entry(b"D", 1, DIRECTORY, &[]);
+        let mut import_loop = import(disc(&[looped]), Names::Iso);
+        assert!(import_loop.directory(1, SECTOR as u32, 0).is_err());
+
+        // Sector n holds a directory in sector n + 1; the last holds nothing.
+        let chain = |length: u32| {
+            let mut all: Vec<_> = (1..length)
+                .map(|n| entry(b"D", n + 1, DIRECTORY, &[]))
+                .collect();
+            all.push(Vec::new());
+            import(disc(&all), Names::Iso).directory(1, SECTOR as u32, 0)
+        };
+        assert!(chain(MOST_DEPTH as u32 + 1).is_ok());
+        assert!(chain(MOST_DEPTH as u32 + 2).is_err());
+    }
+
+    #[test]
+    fn a_tree_with_too_many_entries_is_refused() {
+        let mut import = import(Vec::new(), Names::Iso);
+        for _ in 0..MOST_ENTRIES {
+            import.count_entry().unwrap();
+        }
+        assert!(import.count_entry().is_err());
+    }
 }
