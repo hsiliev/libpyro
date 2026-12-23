@@ -1,0 +1,15 @@
+# Local third-party reference binaries: never commit
+/sample/
+
+.idea/
+__pycache__/
+*.py[cod]
+
+# Ghidra projects and decompiled third-party code: never commit
+/research/nero/work/
+
+# Rust build output
+/target/
+
+# crapper, dryer and mutator snapshots
+.metrics/

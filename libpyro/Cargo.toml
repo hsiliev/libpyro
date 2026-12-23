@@ -1,0 +1,12 @@
+[package]
+name = "libpyro"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Linux disc burning library"
+
+# Every dependency needs the owner's permission first (see AGENTS.md).
+[dependencies]
+libc = "0.2.192"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"

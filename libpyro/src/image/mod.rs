@@ -1,0 +1,20 @@
+//! Building disc images in process. An [`IsoImage`] is a stream of known
+//! length, so it can be burned without writing an image file first.
+
+mod boot;
+mod compare;
+mod contents;
+mod dvdvideo;
+mod import;
+mod iso9660;
+mod names;
+mod rockridge;
+mod tree;
+
+pub use boot::{Boot, Mbr, MbrStyle};
+pub use compare::Difference;
+pub(crate) use contents::copy_run;
+pub use contents::{Contents, Item, Kind, Progress};
+pub(crate) use iso9660::civil;
+pub use iso9660::{IsoImage, Options};
+pub use tree::IsoBuilder;
