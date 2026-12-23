@@ -17,16 +17,13 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 
 ## Untested on hardware
 
-- [ ] CD-R, DVD+R, dual layer discs, every kind of Blu-ray; DVD-R written in one
-      go (only sessions so far). Overburning,
+- [ ] DVD+R, dual layer discs, every kind of Blu-ray; DVD-R written in one
+      go (only sessions so far). On CD-R only two sessions of data have been
+      written, not disc-at-once, audio or closing the disc. Overburning,
       the layer break and the spare areas of BD-RE and BD-R have only run on the
       simulator. BD-R format types 00h and 32h and subtype 1 are inferred from
       what libburn does.
 - [ ] Adding to a BD-RE.
-- [ ] Adding UDF to a CD, above all over a session that had none: the partition
-      then starts before the session and covers its volume descriptors. Only
-      pyro's reader has read such a disc. To check: `burn --keep-open` without
-      `--udf`, then `burn --append --udf`, mount in Linux and `check --against`.
 - [ ] Booting a computer from a pyro disc, or a hybrid image from a USB stick
       (checked with `xorriso` and `fdisk` only).
 - [ ] Audio CD and its CD-TEXT in a stand-alone player.
