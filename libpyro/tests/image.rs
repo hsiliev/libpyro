@@ -198,6 +198,10 @@ fn walk_dir(
             let size = le32(&image[moved * SECTOR + 10..]);
             walk_dir(image, tree, moved, size, &path, out);
         } else if r[25] & 2 != 0 {
+            // Only a moved directory points back to where it was.
+            if tree == Tree::RockRidge {
+                assert_eq!(parent_link(image, child), None, "{path}");
+            }
             out.insert(path.clone(), Entry::Dir);
             walk_dir(image, tree, child, bytes, &path, out);
         } else if let Some(target) = link_target(&entries) {
@@ -1082,6 +1086,24 @@ fn directories_past_eight_levels_are_moved_for_iso_9660() {
     let image = build(&d.0, &Options::default());
 
     assert_eq!(levels(&image).into_iter().max(), Some(8));
+    // The directory moved into has a link for each of the three: the long
+    // chain is moved twice.
+    let holder = root_records(&image)
+        .into_iter()
+        .map(|r| {
+            let mut entries = Vec::new();
+            let id = usize::from(r[32]);
+            system_use(
+                &image,
+                &r[33 + id + usize::from(id % 2 == 0)..],
+                &mut entries,
+            );
+            entries
+        })
+        .find(|e| e.iter().any(|e| e.0 == b"NM" && e.1[1..] == *b"rr_moved"))
+        .unwrap();
+    let px = holder.iter().find(|e| e.0 == b"PX").unwrap();
+    assert_eq!(le32(&px.1[8..]), 2 + 3);
     // Joliet has no such limit: the tree as it is, but for symbolic links.
     let mut logical: BTreeMap<String, Entry> = walk(&image, Tree::Joliet)
         .into_iter()
@@ -1163,4 +1185,38 @@ fn what_is_already_called_rr_moved_is_left_alone() {
         assert!(has(own) && has("z/1/2/3/4/5/6/nine/file"), "{name}");
         assert!(!has("rr_moved_"), "{name}");
     }
+}
+
+#[test]
+fn the_boot_catalog_follows_the_long_names() {
+    let d = Dir::new("catalog");
+    d.file("loader.bin", &[1; 4096]);
+    // Too long for a directory record: kept in a continuation area.
+    let long = "n".repeat(250);
+    d.file(&long, b"named");
+    let image = build(&d.0, &bootable(Some("loader.bin"), None, false));
+
+    let catalog = le32(&image[17 * SECTOR + 71..]) * SECTOR;
+    assert_eq!(image[catalog], 1, "validation entry");
+    assert_eq!(image[catalog + 30..catalog + 32], [0x55, 0xaa]);
+    let rock = walk(&image, Tree::RockRidge);
+    assert_eq!(rock[&format!("/{long}")], Entry::File(b"named".to_vec()));
+}
+
+#[test]
+fn a_later_session_fills_the_boot_info_table() {
+    let first = Dir::new("table-first");
+    first.file("old", b"old");
+    let second = Dir::new("table-second");
+    second.file("loader.bin", &[0; 4096]);
+    let options = bootable(Some("loader.bin"), None, true);
+    let (disc, start) = two_sessions_with(&first.0, &second.0, &Options::default(), &options);
+
+    // The catalog's first entry names the loader's sector.
+    let catalog = le32(&disc[(start + 17) * SECTOR + 71..]) * SECTOR;
+    let loader = le32(&disc[catalog + 40..]);
+    let table = &disc[loader * SECTOR + 8..];
+    assert_eq!(le32(table), start + 16, "primary descriptor");
+    assert_eq!(le32(&table[4..]), loader, "the file itself");
+    assert_eq!(le32(&table[8..]), 4096, "its length");
 }
