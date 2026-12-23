@@ -17,7 +17,8 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 
 ## Untested on hardware
 
-- [ ] CD-R, DVD-R, DVD+R, dual layer discs, every kind of Blu-ray. Overburning,
+- [ ] CD-R, DVD+R, dual layer discs, every kind of Blu-ray; DVD-R written in one
+      go (only sessions so far). Overburning,
       the layer break and the spare areas of BD-RE and BD-R have only run on the
       simulator. BD-R format types 00h and 32h and subtype 1 are inferred from
       what libburn does.
