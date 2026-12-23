@@ -8,9 +8,9 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    # An old runner, so the binary also runs where glibc is older.
-    runs-on: ubuntu-22.04
+  test:
+    # The UDF tests need a 7-Zip newer than the one on ubuntu-22.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
@@ -29,6 +29,16 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+  release:
+    needs: test
+    # An old runner, so the binary also runs where glibc is older.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
 
       - name: Build
         run: cargo build --release --locked
