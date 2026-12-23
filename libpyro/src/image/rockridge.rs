@@ -32,14 +32,10 @@ pub(super) fn ce(sector: u32, offset: u32, len: u32) -> Vec<u8> {
     entry(b"CE", &payload)
 }
 
-/// Stands where a directory was, and points to where it went.
-pub(super) fn cl(sector: u32) -> Vec<u8> {
-    entry(b"CL", &both32(sector))
-}
-
-/// Points, from a moved directory's `..`, to where it was.
-pub(super) fn pl(sector: u32) -> Vec<u8> {
-    entry(b"PL", &both32(sector))
+/// CL stands where a directory was, and points to where it went; PL points,
+/// from the moved directory's `..`, to where it was.
+pub(super) fn relocation(signature: &[u8; 2], sector: u32) -> Vec<u8> {
+    entry(signature, &both32(sector))
 }
 
 /// Marks the record of a directory that was moved here.

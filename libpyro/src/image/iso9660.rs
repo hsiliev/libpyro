@@ -417,7 +417,7 @@ impl Builder {
             };
             if id == 1 && self.moved(dir, tree).is_some() {
                 let was = self.items[self.items[dir].parent].extents[tree].0;
-                entries.push(rockridge::pl(was));
+                entries.push(rockridge::relocation(b"PL", was));
             }
             let su = area.system_use(entries, 1);
             let t = &self.items[target];
@@ -443,7 +443,9 @@ impl Builder {
             let mut entries = self.rock_entries(c, Some(&child.name));
             match role {
                 Role::Plain => {}
-                Role::Placeholder => entries.push(rockridge::cl(child.extents[tree].0)),
+                Role::Placeholder => {
+                    entries.push(rockridge::relocation(b"CL", child.extents[tree].0))
+                }
                 Role::Arrived => entries.push(rockridge::re()),
             }
             area.system_use(entries, id.len())
