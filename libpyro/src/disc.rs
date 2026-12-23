@@ -197,7 +197,14 @@ fn overwritable_space<T: Transport>(mmc: &mut Mmc<T>, disc: &mut Disc) -> Result
 
 fn sequential_space<T: Transport>(mmc: &mut Mmc<T>, disc: &mut Disc) -> Result<()> {
     if matches!(disc.status, Status::Blank | Status::Appendable) {
-        let track = mmc.read_track_information(0xff)?;
+        // FFh stands for the track not yet written on a CD only; elsewhere
+        // it goes by its number, the last one.
+        let number = if disc.profile.family() == Family::Cd {
+            0xff
+        } else {
+            u32::from(disc.last_track)
+        };
+        let track = mmc.read_track_information(number)?;
         if track.get(7).is_some_and(|b| b & 1 != 0) {
             disc.next_address = be32(&track, 12);
         }

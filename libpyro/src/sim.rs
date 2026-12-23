@@ -132,6 +132,7 @@ impl State {
         match cdb[0] {
             0x28 => return self.read(be(&cdb[2..6]), out),
             0xbe => return self.read_audio(be(&cdb[2..6]), out),
+            0x52 => self.check_track_number(be(&cdb[2..6]))?,
             _ => {}
         }
         let reply = match (cdb[0], cdb[2] & 0x0f) {
@@ -235,9 +236,23 @@ impl State {
         } | u8::from(self.profile.can_blank()) << 4
             | u8::from(self.track_open) << 2;
         d[4] = self.sessions as u8 + 1;
-        // The unwritten track follows an open one.
-        d[6] = (self.track + u16::from(self.track_open)) as u8;
+        d[6] = self.invisible_track() as u8;
         Ok(d)
+    }
+
+    /// The number of the track not yet written: it follows an open one.
+    fn invisible_track(&self) -> u16 {
+        self.track + u16::from(self.track_open)
+    }
+
+    /// Only a CD takes FFh for the track not yet written. A DVD-R refused it;
+    /// that DVD+R and BD-R do too is inferred from MMC.
+    fn check_track_number(&self, number: u32) -> Result<(), Sense> {
+        let sequential = matches!(self.profile.family(), Family::DvdMinus | Family::AppendOnly);
+        if sequential && number != u32::from(self.invisible_track()) {
+            return Err(INVALID_FIELD);
+        }
+        Ok(())
     }
 
     fn track_information(&self) -> Vec<u8> {

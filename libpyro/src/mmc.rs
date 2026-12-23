@@ -79,7 +79,7 @@ impl<T: Transport> Mmc<T> {
         self.input(&[0x51, 0, 0, 0, 0, 0, 0, 0, 34, 0], 34)
     }
 
-    /// Information about a track; 0xFF is the track not yet written.
+    /// Information about a track; on a CD 0xFF is the track not yet written.
     pub fn read_track_information(&mut self, track: u32) -> Result<Vec<u8>> {
         let mut cdb = [0x52, 1, 0, 0, 0, 0, 0, 0, 36, 0];
         cdb[2..6].copy_from_slice(&track.to_be_bytes());
