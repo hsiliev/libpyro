@@ -351,6 +351,155 @@ pub fn sense_of(error: &crate::Error) -> Option<crate::scsi::Sense> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scsi::Sense;
+    use std::collections::VecDeque;
+
+    /// Keeps every command and the data sent with it, and answers reads from
+    /// `replies`, or with all the bytes asked for, zeroed.
+    #[derive(Default)]
+    struct Wire {
+        sent: Vec<(Vec<u8>, Vec<u8>)>,
+        replies: VecDeque<Vec<u8>>,
+    }
+
+    impl Transport for Wire {
+        fn execute(
+            &mut self,
+            cdb: &[u8],
+            data: Data<'_>,
+            _: Duration,
+        ) -> std::result::Result<usize, ScsiError> {
+            let mut out = Vec::new();
+            let moved = match data {
+                Data::None => 0,
+                Data::Out(d) => {
+                    out = d.to_vec();
+                    d.len()
+                }
+                Data::In(buf) => match self.replies.pop_front() {
+                    Some(reply) => {
+                        buf[..reply.len()].copy_from_slice(&reply);
+                        reply.len()
+                    }
+                    None => buf.len(),
+                },
+            };
+            self.sent.push((cdb.to_vec(), out));
+            Ok(moved)
+        }
+    }
+
+    /// The commands `what` sends to a drive giving `replies`.
+    fn commands(replies: &[&[u8]], what: impl FnOnce(&mut Mmc<Wire>)) -> Vec<Vec<u8>> {
+        let mut mmc = Mmc::new(Wire::default());
+        mmc.transport.replies = replies.iter().map(|r| r.to_vec()).collect();
+        what(&mut mmc);
+        mmc.transport.sent.into_iter().map(|s| s.0).collect()
+    }
+
+    /// The bytes a real drive is sent; the simulated one ignores most of them.
+    #[test]
+    fn commands_are_sent_byte_for_byte() {
+        let toc = [0, 10, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+        let sent = commands(&[&[], &[0; 12], &toc], |m| {
+            m.read_track_information(0x0102_0304).unwrap();
+            assert!(m.read_layer_capacity().is_ok());
+            m.last_session_start().unwrap();
+            m.send_cue_sheet(&[0; 0x0102]).unwrap();
+            m.close(Close::Session, 0x0203).unwrap();
+            m.reserve_track(0x0102_0304).unwrap();
+            m.mode_select(&[0x85, 2, 0, 0]).unwrap();
+            m.read(0x0102_0304, &mut [0; 2 * SECTOR]).unwrap();
+            m.read_audio(0x0102_0304, &mut [0; 3 * AUDIO_SECTOR])
+                .unwrap();
+        });
+        let expected: &[&[u8]] = &[
+            &[0x52, 1, 1, 2, 3, 4, 0, 0, 36, 0],
+            &[0xad, 0, 0, 0, 0, 0, 0, 0x20, 0, 12, 0, 0],
+            &[0x43, 0, 1, 0, 0, 0, 0, 0, 12, 0],
+            &[0x5d, 0, 0, 0, 0, 0, 0, 1, 2, 0],
+            &[0x5b, 1, 2, 0, 2, 3, 0, 0, 0, 0],
+            &[0; 6],
+            &[0x53, 0, 0, 0, 0, 1, 2, 3, 4, 0],
+            &[0x55, 0x10, 0, 0, 0, 0, 0, 0, 12, 0],
+            &[0x28, 0, 1, 2, 3, 4, 0, 0, 2, 0],
+            &[0xbe, 0x04, 1, 2, 3, 4, 0, 0, 3, 0x10, 0, 0],
+        ];
+        assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn what_is_written_is_counted_in_its_own_sectors() {
+        let mut mmc = Mmc::new(Wire::default());
+        mmc.write(16, &[1; 2 * SECTOR]).unwrap();
+        mmc.write_audio(-150, &[2; 3 * AUDIO_SECTOR]).unwrap();
+        mmc.write_text(-150, &[3; 4 * 96]).unwrap();
+        mmc.send_layer_break(0x0102_0304).unwrap();
+        let cdbs: Vec<_> = mmc.transport.sent.iter().map(|s| s.0.clone()).collect();
+        let before = [0xff, 0xff, 0xff, 0x6a]; // -150
+        assert_eq!(cdbs[0], [0x2a, 0, 0, 0, 0, 16, 0, 0, 2, 0]);
+        assert_eq!(cdbs[1][2..9], [&before[..], &[0, 0, 3]].concat());
+        assert_eq!(cdbs[2][2..9], [&before[..], &[0, 0, 4]].concat());
+        assert_eq!(cdbs[3], [0xbf, 0, 0, 0, 0, 0, 0, 0x20, 0, 12, 0, 0]);
+        assert_eq!(
+            mmc.transport.sent[3].1,
+            [0, 10, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4]
+        );
+    }
+
+    #[test]
+    fn the_cd_text_is_asked_for_by_its_length() {
+        let data = [0, 6, 0, 0, 9, 8, 7, 6];
+        let sent = commands(&[&data[..4], &data], |m| {
+            assert_eq!(m.read_cd_text().unwrap(), [9, 8, 7, 6]);
+        });
+        assert_eq!(sent[0], [0x43, 0, 5, 0, 0, 0, 0, 0, 4, 0]);
+        assert_eq!(sent[1], [0x43, 0, 5, 0, 0, 0, 0, 0, 8, 0]);
+    }
+
+    #[test]
+    fn the_lead_in_is_before_the_disc_begins() {
+        let start = |minute, second, frame| {
+            let mut atip = [0; 28];
+            atip[8..11].copy_from_slice(&[minute, second, frame]);
+            let mut mmc = Mmc::new(Wire::default());
+            mmc.transport.replies.push_back(atip.to_vec());
+            let start = mmc.lead_in_start();
+            assert_eq!(mmc.transport.sent[0].0, [0x43, 2, 4, 0, 0, 0, 0, 0, 28, 0]);
+            start.ok()
+        };
+        // 97:24:01 is 438 301 frames, counted back from 100:01:00.
+        assert_eq!(start(97, 24, 1), Some(-11_849));
+        assert_eq!(start(90, 0, 0), Some(-45_150));
+        assert_eq!(start(89, 59, 74), None);
+    }
+
+    #[test]
+    fn a_busy_drive_is_asked_again() {
+        struct Busy(u32);
+        impl Transport for Busy {
+            fn execute(
+                &mut self,
+                cdb: &[u8],
+                _: Data<'_>,
+                _: Duration,
+            ) -> std::result::Result<usize, ScsiError> {
+                if self.0 == 0 {
+                    return Ok(0);
+                }
+                self.0 -= 1;
+                Err(ScsiError {
+                    opcode: cdb[0],
+                    sense: Some(Sense::new(2, 4, 8)),
+                    detail: String::new(),
+                })
+            }
+        }
+        let mut mmc = Mmc::new(Busy(2));
+        mmc.poll = Duration::ZERO;
+        mmc.wait_ready().unwrap();
+        assert_eq!(mmc.transport.0, 0);
+    }
 
     #[test]
     fn bytes_not_sent_read_as_zero() {
