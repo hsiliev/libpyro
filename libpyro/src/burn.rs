@@ -547,9 +547,7 @@ pub(crate) fn write_page<T: Transport>(drive: &mut Drive<T>) -> Result<Vec<u8>> 
 /// Sets the write parameters and reserves space as the method needs.
 fn prepare<T: Transport>(drive: &mut Drive<T>, plan: &Plan, options: &Options) -> Result<()> {
     if write_parameters(plan.method).is_some() {
-        let mut page = write_page(drive)?;
-        set_parameters(&mut page, plan.method, options);
-        drive.mmc.mode_select(&page)?;
+        set_write_mode(drive, plan.method, options)?;
     }
     // Before a track is reserved, which has to fit around the break.
     if let Some(at) = options.layer_break {
@@ -562,6 +560,17 @@ fn prepare<T: Transport>(drive: &mut Drive<T>, plan: &Plan, options: &Options) -
         drive.mmc.send_opc()?;
     }
     Ok(())
+}
+
+/// Tells the drive how the next write is laid out (mode page 05h).
+fn set_write_mode<T: Transport>(
+    drive: &mut Drive<T>,
+    method: Method,
+    options: &Options,
+) -> Result<()> {
+    let mut page = write_page(drive)?;
+    set_parameters(&mut page, method, options);
+    drive.mmc.mode_select(&page)
 }
 
 /// The CLOSE TRACK/SESSION functions that end a burn, in order.

@@ -332,6 +332,12 @@ fn the_layer_break_of_a_dual_layer_disc_can_be_chosen() {
     let sim = SimDrive::new(0x2b, 2000);
     write(&mut drive(&sim), 800, &at(416)).unwrap();
     assert_eq!(sim.state().layer_break, Some(416));
+    // A full first layer, and two layers of the same length.
+    for (sectors, layer_break) in [(1200, 1000), (800, 400)] {
+        let sim = SimDrive::new(0x2b, 2000);
+        write(&mut drive(&sim), sectors, &at(layer_break)).unwrap();
+        assert_eq!(sim.state().layer_break, Some(layer_break));
+    }
     // Each layer of the simulated disc holds half: 1000 sectors.
     for (layer_break, part) in [
         (408, "multiple of 16"),
