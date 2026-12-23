@@ -42,6 +42,7 @@ pub struct State {
     pub mastering: bool,
     /// The format type and sectors of the last FORMAT UNIT.
     pub formatted_as: Option<(u8, u32)>,
+    pub format_subtype: u8,
     /// Sectors past the capacity that writes still succeed on.
     pub overburnable: u32,
     /// Where the second layer was told to begin.
@@ -87,6 +88,7 @@ impl SimDrive {
             pending_write: false,
             mastering: true,
             formatted_as: None,
+            format_subtype: 0,
             layer_break: None,
             overburnable: 0,
             text: Vec::new(),
@@ -258,6 +260,13 @@ impl State {
             // Larger spare areas, and none.
             offered.extend([(0x30, self.capacity * 9 / 10), (0x31, self.capacity)]);
         }
+        if self.profile == Profile::BdRSequential {
+            // Two sizes of spare area that can be asked for.
+            offered.extend([
+                (0x32, self.capacity * 19 / 20),
+                (0x32, self.capacity * 9 / 10),
+            ]);
+        }
         let length = 8 + 8 * offered.len() as u8;
         let mut d = vec![0, 0, 0, length];
         d.extend_from_slice(&self.capacity.to_be_bytes());
@@ -303,14 +312,21 @@ impl State {
     }
 
     /// FORMAT UNIT, or SEND DISC STRUCTURE with a layer boundary.
+    fn take_format(&mut self, list: &[u8]) -> Result<(), Sense> {
+        let entry = list.get(4..9).ok_or(INVALID_FIELD)?;
+        self.formatted = true;
+        self.formatted_as = Some((entry[4] >> 2, be(&entry[..4])));
+        self.format_subtype = entry[4] & 3;
+        Ok(())
+    }
+
     fn lay_out_disc(&mut self, cdb: &[u8], list: &[u8]) -> Result<(), Sense> {
         match cdb[0] {
             0x04 if self.profile.family() == Family::Overwritable => {
-                self.formatted = true;
                 self.sectors.clear();
-                let entry = list.get(4..9).ok_or(INVALID_FIELD)?;
-                self.formatted_as = Some((entry[4] >> 2, be(&entry[..4])));
+                self.take_format(list)?;
             }
+            0x04 if self.profile == Profile::BdRSequential => self.take_format(list)?,
             0xbf if cdb[7] == 0x20 => {
                 self.layer_break = Some(be(list.get(8..12).ok_or(INVALID_FIELD)?));
             }

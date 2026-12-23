@@ -240,6 +240,44 @@ fn a_bd_re_is_formatted_with_the_spare_areas_asked_for() {
     assert!(error.to_string().contains("BD-RE"), "{error}");
 }
 
+/// A BD-R takes writes unformatted, with no spare areas. Formatting it, once
+/// and before the first write, sets some aside.
+#[test]
+fn a_blank_bd_r_is_formatted_to_have_spare_areas() {
+    for (spare, kind, sectors) in [
+        (Spare::Default, 0x00, 1000),
+        (Spare::Least, 0x32, 950),
+        (Spare::Most, 0x32, 900),
+    ] {
+        let sim = SimDrive::new(0x41, 1000);
+        erase::format(&mut drive(&sim), spare).unwrap();
+        let state = sim.state();
+        assert_eq!(state.formatted_as, Some((kind, sectors)), "{spare:?}");
+        // Sequential recording without pseudo-overwrite, which is how pyro
+        // writes sessions.
+        assert_eq!(state.format_subtype, 1, "{spare:?}");
+    }
+}
+
+#[test]
+fn a_bd_r_is_formatted_only_once_and_only_when_blank() {
+    let refused = |sim: &SimDrive, spare, why: &str| {
+        let error = erase::format(&mut drive(sim), spare).unwrap_err();
+        assert!(error.to_string().contains(why), "{error}");
+    };
+    let sim = SimDrive::new(0x41, 1000);
+    refused(&sim, Spare::None, "without formatting");
+    erase::format(&mut drive(&sim), Spare::Default).unwrap();
+    refused(&sim, Spare::Least, "already");
+    let sim = SimDrive::new(0x41, 1000);
+    let keep_open = Options {
+        keep_open: true,
+        ..Options::default()
+    };
+    write(&mut drive(&sim), 32, &keep_open).unwrap();
+    refused(&sim, Spare::Default, "blank");
+}
+
 fn write(d: &mut Drive<SimDrive>, sectors: u32, options: &Options) -> libpyro::Result<()> {
     let image = vec![7; sectors as usize * SECTOR];
     let cancel = AtomicBool::new(false);

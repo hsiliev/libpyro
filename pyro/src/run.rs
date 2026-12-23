@@ -126,7 +126,11 @@ pub fn format<T: Transport>(
     console: &mut Console,
 ) -> Result<()> {
     let profile = drive.disc()?.profile;
-    console.say(&format!("Formatting destroys everything on the {profile}."))?;
+    console.say(&if profile.family() == Family::Overwritable {
+        format!("Formatting destroys everything on the {profile}.")
+    } else {
+        format!("Formatting sets spare areas aside on the {profile}; it cannot be undone.")
+    })?;
     console.confirm()?;
     erase::format(drive, spare)
 }
@@ -771,6 +775,18 @@ mod tests {
                 assert_eq!(found, warned, "{profile:#x} {first:?} {then:?} {text}");
             }
         }
+    }
+
+    #[test]
+    fn formatting_a_bd_r_is_said_to_be_for_good() {
+        let (_, mut d) = drive(0x41);
+        let (result, text) = talk("yes\n", |c| format(&mut d, Spare::Default, c));
+        result.unwrap();
+        assert!(text.contains("cannot be undone"), "{text}");
+        let (_, mut d) = drive(0x43);
+        let (result, text) = talk("yes\n", |c| format(&mut d, Spare::Default, c));
+        result.unwrap();
+        assert!(text.contains("destroys everything"), "{text}");
     }
 
     #[test]

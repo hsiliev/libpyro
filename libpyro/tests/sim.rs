@@ -78,7 +78,7 @@ fn modes_and_formats_are_required() {
         sense(overwritable.write(0, &SECTORS_16)),
         Some(Sense::new(5, 0x64, 0))
     );
-    overwritable.format(100, 0x26, 0).unwrap();
+    overwritable.format(100, 0x26, 0, 0).unwrap();
     assert_eq!(
         sense(overwritable.write(1, &SECTORS_16)),
         Some(Sense::new(5, 0x24, 0))
@@ -100,7 +100,7 @@ fn modes_and_formats_are_required() {
         Some(Sense::new(5, 0x64, 0))
     );
     assert_eq!(sense(rom.blank(true)), Some(Sense::new(5, 0x20, 0)));
-    assert_eq!(sense(rom.format(1, 0, 0)), Some(Sense::new(5, 0x20, 0)));
+    assert_eq!(sense(rom.format(1, 0, 0, 0)), Some(Sense::new(5, 0x20, 0)));
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn whole_replies() {
     track[18] = 0x10;
     assert_eq!(mmc.read_track_information(0xff).unwrap(), track);
     sim.state().busy_writes = 1;
-    mmc.format(0x1000, 0x26, 0).unwrap();
+    mmc.format(0x1000, 0x26, 0, 0).unwrap();
     let busy = sim
         .clone()
         .execute(

@@ -5,8 +5,6 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 ## Features
 
 - [ ] Layer break on DVD-R DL (only DVD+R DL so far).
-- [ ] Spare areas on a BD-R, which needs formatting before the first write
-      (only BD-RE so far).
 
 ## Quality
 
@@ -20,7 +18,9 @@ What is left to do in libpyro and the `pyro` command, as of 2026-12-23.
 ## Untested on hardware
 
 - [ ] CD-R, DVD-R, DVD+R, dual layer discs, every kind of Blu-ray. Overburning,
-      the layer break and BD-RE spare areas have only run on the simulator.
+      the layer break and the spare areas of BD-RE and BD-R have only run on the
+      simulator. BD-R format types 00h and 32h and subtype 1 are inferred from
+      what libburn does.
 - [ ] Adding to a BD-RE.
 - [ ] Adding UDF to a CD, above all over a session that had none: the partition
       then starts before the session and covers its volume descriptors. Only

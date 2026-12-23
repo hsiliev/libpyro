@@ -140,7 +140,7 @@ fn closing_formatting_and_mode_pages() {
     mmc.close(Close::Session, 0).unwrap();
     mmc.close(Close::Finalize, 0).unwrap();
     mmc.close(Close::BackgroundFormat, 0).unwrap();
-    mmc.format(0x0102_0304, 0x26, 0x0a0b0c).unwrap();
+    mmc.format(0x0102_0304, 0x26, 0, 0x0a0b0c).unwrap();
     let mut page = vec![0x85, 0x02, 0x11, 0x22];
     mmc.mode_select(&page).unwrap();
     let sent = script.take();

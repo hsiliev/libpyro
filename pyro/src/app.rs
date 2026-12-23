@@ -41,7 +41,7 @@ pyro burns discs with its own code.
   pyro audio TRACK.wav...         write an audio CD (44.1 kHz 16-bit stereo)
   pyro iso -o FILE SOURCE...      build an image file
   pyro blank [--full]             erase a CD-RW or DVD-RW
-  pyro format                     format a rewritable disc
+  pyro format                     format a rewritable disc, or a blank BD-R
   pyro close                      close a session an interrupted burn left open
   pyro reload                     eject and load the disc
 
@@ -75,7 +75,7 @@ For audio: --keep-open, --simulate, --speed, --no-verify, and
   --performer TEXT   audio: CD-TEXT performer of the album and its tracks
   --overburn         write a CD past its stated capacity; may fail
   --layer-break N    burn: sectors on the first layer of a DVD+R DL
-  --spare SIZE       format: BD-RE spare areas: none, least or most
+  --spare SIZE       format: spare areas: none (BD-RE), least or most
   --no-gap           no two-second pause between tracks
 
 Exit status: 0 done, 1 failed, 2 wrong usage, 3 written but not verified.";

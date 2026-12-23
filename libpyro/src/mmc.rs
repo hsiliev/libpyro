@@ -295,12 +295,18 @@ impl<T: Transport> Mmc<T> {
     }
 
     /// FORMAT UNIT with a single format descriptor, returning at once.
-    pub fn format(&mut self, sectors: u32, format_type: u8, parameter: u32) -> Result<()> {
+    pub fn format(
+        &mut self,
+        sectors: u32,
+        format_type: u8,
+        subtype: u8,
+        parameter: u32,
+    ) -> Result<()> {
         let mut list = [0u8; 12];
         list[1] = 0x82; // format options valid, immediate
         list[3] = 8;
         list[4..8].copy_from_slice(&sectors.to_be_bytes());
-        list[8] = format_type << 2;
+        list[8] = format_type << 2 | subtype;
         list[9..12].copy_from_slice(&parameter.to_be_bytes()[1..]);
         self.out(&[0x04, 0x11, 0, 0, 0, 0], &list, LONG)
     }

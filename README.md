@@ -33,8 +33,9 @@ tested only against a simulated drive.
   partitions, and the metadata partition of UDF 2.50 and 2.60
 - write a DVD-Video (`--dvd-video`), its files where a player looks for them,
   and a Blu-ray video (`--bd-video`), a BDMV folder with UDF 2.50
-- overburn a CD, set the layer break of a DVD+R DL and choose the spare areas
-  of a BD-RE (none of these tried on a real disc)
+- overburn a CD, set the layer break of a DVD+R DL, choose the spare areas of
+  a BD-RE and format a blank BD-R to have them (none of these tried on a real
+  disc)
 - read per-drive settings from `<vendor>/<product>.toml` files (see below)
 
 pyro makes video discs from finished `VIDEO_TS` and `BDMV`
@@ -76,6 +77,7 @@ pyro audio 01.wav 02.wav 03.wav          # write an audio CD
 pyro audio --title "Album" *.wav         # the same with CD-TEXT
 pyro burn --layer-break 2000000 dir/     # where a DVD+R DL changes layer
 pyro format --spare none                 # a BD-RE without spare areas
+pyro format --spare least                # spare areas on a blank BD-R, for good
 pyro iso -o backup.iso photos            # build an image only
 pyro burn --udf-version 2.50 films/       # with UDF 2.50
 pyro check                               # read every file of the disc
