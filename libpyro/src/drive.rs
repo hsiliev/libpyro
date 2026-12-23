@@ -167,11 +167,17 @@ impl<T: Transport> Drive<T> {
         }
     }
 
+    /// Unlocks the tray and opens it. The system locks it to hear the eject
+    /// button, so a drive can be locked that pyro never touched.
+    pub fn eject(&mut self) -> Result<()> {
+        self.mmc.prevent_removal(false)?;
+        self.mmc.eject()
+    }
+
     /// Ejects and loads the disc so the drive reads it afresh. A drive's view
     /// of a disc just written can be stale until then.
     pub fn reload(&mut self) -> Result<Reload> {
-        self.mmc.prevent_removal(false)?;
-        self.mmc.eject()?;
+        self.eject()?;
         if self.settings.tray_can_close == Some(false) || self.mmc.load().is_err() {
             return Ok(Reload::NeedsUser);
         }

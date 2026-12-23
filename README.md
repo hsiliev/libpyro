@@ -84,6 +84,7 @@ pyro check                               # read every file of the disc
 pyro check --against photos              # compare the disc with a directory
 pyro blank                               # erase a CD-RW or DVD-RW
 pyro close                               # after an interrupted burn
+pyro eject                               # unlock and open the tray
 ```
 
 `pyro help` lists all options. With more than one drive, `-d` is required.

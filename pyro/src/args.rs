@@ -93,6 +93,8 @@ pub enum Command {
         spare: Spare,
     },
     Close,
+    /// Unlock and open the tray, and leave it open.
+    Eject,
     Reload,
 }
 
@@ -114,7 +116,7 @@ fn reading_values(command: &str) -> &'static [&'static str] {
 /// Options that take a value, and those that do not, per command.
 fn allowed(command: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
     Some(match command {
-        "drives" | "info" | "close" | "reload" => (&[], &[]),
+        "drives" | "info" | "close" | "eject" | "reload" => (&[], &[]),
         "format" => (&["--spare"], &[]),
         "blank" => (&[], &["--full"]),
         "iso" => (
@@ -456,6 +458,7 @@ fn drive_command(name: &str, words: &Words) -> Option<Command> {
             full: words.flag("--full"),
         },
         "close" => Command::Close,
+        "eject" => Command::Eject,
         "reload" => Command::Reload,
         _ => return None,
     })
@@ -538,6 +541,7 @@ mod tests {
             }
         );
         assert_eq!(command("close"), Command::Close);
+        assert_eq!(command("eject"), Command::Eject);
         assert_eq!(command("reload"), Command::Reload);
     }
 

@@ -41,6 +41,7 @@ pyro burns discs with its own code.
   pyro blank [--full]             erase a CD-RW or DVD-RW
   pyro format                     format a rewritable disc, or a blank BD-R
   pyro close                      close a session an interrupted burn left open
+  pyro eject                      unlock and open the tray
   pyro reload                     eject and load the disc
 
 Options:
@@ -150,6 +151,7 @@ fn change<H: Host>(
         Command::Blank { full } => run::blank(drive, full, console),
         Command::Format { spare } => run::format(drive, spare, console),
         Command::Close => run::close(drive, console),
+        Command::Eject => drive.eject(),
         _ => drive.reload().map(drop),
     }?;
     Ok(Outcome::Done)
@@ -355,6 +357,16 @@ mod tests {
         assert_eq!(pyro(&host, "reload", "").0, 0);
         assert!(pyro(&host, "close", "").2.contains("Nothing to close"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn eject_unlocks_the_tray_and_leaves_it_open() {
+        let host = host(1);
+        host.sim.state().locked = true;
+        assert_eq!(pyro(&host, "eject", "").0, 0);
+        let state = host.sim.state();
+        assert!(!state.locked);
+        assert!(state.tray.is_some());
     }
 
     #[test]
