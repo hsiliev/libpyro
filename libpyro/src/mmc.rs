@@ -255,6 +255,20 @@ impl<T: Transport> Mmc<T> {
         self.none(&[0x54, 1, 0, 0, 0, 0, 0, 0, 0, 0], LONG)
     }
 
+    /// The write speeds in kB/s that the drive offers for the loaded disc,
+    /// slowest first (GET PERFORMANCE, write speed descriptors).
+    pub fn write_speeds(&mut self) -> Result<Vec<u32>> {
+        const MOST: u8 = 32;
+        let cdb = [0xac, 0, 0, 0, 0, 0, 0, 0, 0, MOST, 3, 0];
+        let reply = self.input(&cdb, 8 + 16 * usize::from(MOST))?;
+        let descriptors = reply.get(8..).unwrap_or_default().as_chunks::<16>().0;
+        let mut speeds: Vec<u32> = descriptors.iter().map(|d| be32(d, 12)).collect();
+        speeds.retain(|&speed| speed > 0);
+        speeds.sort_unstable();
+        speeds.dedup();
+        Ok(speeds)
+    }
+
     /// Sets read and write speed in kB/s; 0xFFFF means the maximum.
     pub fn set_cd_speed(&mut self, read: u16, write: u16) -> Result<()> {
         let [r0, r1] = read.to_be_bytes();
@@ -427,6 +441,24 @@ mod tests {
             &[0xbe, 0x04, 1, 2, 3, 4, 0, 0, 3, 0x10, 0, 0],
         ];
         assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn write_speeds_come_from_get_performance() {
+        // Two descriptors out of order, one of them twice, after the header.
+        let descriptor = |speed: u32| {
+            let mut d = [0; 16];
+            d[12..].copy_from_slice(&speed.to_be_bytes());
+            d
+        };
+        let mut reply = vec![0, 0, 0, 52, 0, 0, 0, 0];
+        for speed in [5540, 1385, 5540] {
+            reply.extend(descriptor(speed));
+        }
+        let sent = commands(&[&reply], |m| {
+            assert_eq!(m.write_speeds().unwrap(), [1385, 5540]);
+        });
+        assert_eq!(sent, [[0xac, 0, 0, 0, 0, 0, 0, 0, 0, 32, 3, 0]]);
     }
 
     #[test]

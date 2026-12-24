@@ -61,7 +61,7 @@ players read such an "MP3 CD".
 
 ```sh
 pyro drives                              # list the drives
-pyro -d /dev/sr0 info                    # the disc in one of them
+pyro -d /dev/sr0 info                    # the disc in it and its write speeds
 pyro -d /dev/sr0 ls                      # its files
 pyro extract out --image backup.iso      # copy them out; also from a disc
 pyro -d /dev/sr0 check                   # read every file

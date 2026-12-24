@@ -127,6 +127,12 @@ impl<T: Transport> Drive<T> {
         disc::read(&mut self.mmc)
     }
 
+    /// The write speeds in kB/s for the loaded disc in this drive, slowest
+    /// first; none if the drive cannot say.
+    pub fn write_speeds(&mut self) -> Vec<u32> {
+        self.mmc.write_speeds().unwrap_or_default()
+    }
+
     /// The CD-TEXT packs of the disc; none if it has no text.
     pub fn cd_text(&mut self) -> Result<Vec<Pack>> {
         let data = self.mmc.read_cd_text()?;
@@ -234,6 +240,15 @@ impl<T: Transport> Sectors for Drive<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_write_speeds_are_those_the_drive_reports() {
+        let sim = crate::sim::SimDrive::new(0x1a, 10_000);
+        let mut drive = Drive::new(sim.clone(), &Config::default()).unwrap();
+        assert_eq!(drive.write_speeds(), [0; 0]);
+        sim.state().speeds = vec![5540, 1385, 0];
+        assert_eq!(drive.write_speeds(), [1385, 5540]);
+    }
 
     #[test]
     fn drives_are_listed_from_sysfs() {

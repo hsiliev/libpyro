@@ -57,6 +57,8 @@ pub struct State {
     pub cue: Vec<u8>,
     /// Samples by which the drive reads audio late.
     pub read_offset: i32,
+    /// Write speeds in kB/s the drive reports; none: it cannot say.
+    pub speeds: Vec<u32>,
     /// Where the last complete session and the one being written start.
     pub sessions_at: (u32, u32),
 }
@@ -100,6 +102,7 @@ impl SimDrive {
             text: Vec::new(),
             cue: Vec::new(),
             read_offset: 0,
+            speeds: Vec::new(),
             sessions_at: (0, 0),
         })))
     }
@@ -158,8 +161,24 @@ impl State {
                 let layer = (self.capacity / 2).to_be_bytes();
                 [&[0, 10, 0, 0, 0, 0, 0, 0][..], &layer].concat()
             }
+            (0xac, _) if cdb[10] == 3 => self.write_speeds()?,
             (opcode, _) => self.reply(opcode)?,
         })
+    }
+
+    /// GET PERFORMANCE: a header and a 16 byte descriptor for each speed.
+    fn write_speeds(&self) -> Result<Vec<u8>, Sense> {
+        if self.speeds.is_empty() {
+            return Err(UNSUPPORTED);
+        }
+        let mut d = vec![0; 8];
+        for speed in &self.speeds {
+            d.extend_from_slice(&[0; 12]);
+            d.extend_from_slice(&speed.to_be_bytes());
+        }
+        let len = d.len() as u32 - 4;
+        d[..4].copy_from_slice(&len.to_be_bytes());
+        Ok(d)
     }
 
     /// The parameter data of a command that asks about the drive or disc.

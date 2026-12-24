@@ -97,6 +97,10 @@ pub fn info<T: Transport>(drive: &mut Drive<T>, console: &mut Console) -> Result
         state(disc.status),
         (u64::from(disc.free_sectors) * SECTOR as u64) >> 20
     ))?;
+    let speeds: Vec<String> = drive.write_speeds().iter().map(u32::to_string).collect();
+    if !speeds.is_empty() {
+        console.say(&format!("Write speeds: {} kB/s", speeds.join(", ")))?;
+    }
     if disc.interrupted {
         console.say("A burn was interrupted; run `pyro close` before appending.")?;
     }
@@ -993,6 +997,20 @@ mod tests {
             );
         }
         assert!(source_and_target("/..").is_ok());
+    }
+
+    #[test]
+    fn info_lists_the_write_speeds_of_the_disc_in_the_drive() {
+        let (sim, mut d) = drive(0x1a);
+        sim.state().speeds = vec![5540, 1385];
+        let (result, text) = talk("", |c| info(&mut d, c));
+        result.unwrap();
+        assert!(text.contains("Write speeds: 1385, 5540 kB/s\n"), "{text}");
+        // A drive that cannot say: no line, and no failure.
+        sim.state().speeds.clear();
+        let (result, text) = talk("", |c| info(&mut d, c));
+        result.unwrap();
+        assert!(!text.contains("Write speeds"), "{text}");
     }
 
     #[test]
