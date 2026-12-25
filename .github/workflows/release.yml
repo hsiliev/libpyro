@@ -52,11 +52,16 @@ jobs:
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           cargo package -p libpyro --locked
           cp "target/package/libpyro-$version.crate" dist/
-          cd dist && sha256sum ./*.tar.gz ./*.crate > SHA256SUMS
+          sudo apt-get update && sudo apt-get install -y fakeroot
+          packaging/build-deb.sh "$version"
+          dpkg-deb -I target/deb/*.deb
+          dpkg-deb -c target/deb/*.deb
+          cp target/deb/*.deb dist/
+          cd dist && sha256sum ./*.tar.gz ./*.crate ./*.deb > SHA256SUMS
 
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.crate dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.crate dist/*.deb dist/SHA256SUMS \
             --verify-tag --title "$GITHUB_REF_NAME" --generate-notes

@@ -123,6 +123,15 @@ A `/` in a name is written as `_`. The directories are read in this order, each
 over the one before: `/usr/share/pyro/drives`, `/etc/pyro/drives`,
 `~/.config/pyro/drives`, then any `--config DIR`.
 
+## Install
+
+On Debian, Ubuntu or Linux Mint, take `pyro_<version>_amd64.deb` from a release
+(releases after 0.0.3 have it):
+
+```sh
+sudo apt install ./pyro_<version>_amd64.deb
+```
+
 ## Build
 
 A current stable Rust toolchain, from the repository root:
@@ -130,6 +139,7 @@ A current stable Rust toolchain, from the repository root:
 ```sh
 cargo test
 cargo build --release   # the tool is target/release/pyro
+packaging/build-deb.sh 0.0.0   # a .deb of it, in target/deb
 ```
 
 Burning, blanking and formatting destroy data on the disc.
