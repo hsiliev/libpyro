@@ -2,6 +2,10 @@
 
 Each release takes its notes from here: add a section `## <version>` before tagging.
 
+## 0.0.4
+
+- A target name may hold `=`: write it as `SOURCE=//TARGET`.
+
 ## 0.0.3
 
 - `pyro burn` shows how far the writing and the verification have got, down to

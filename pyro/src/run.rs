@@ -149,10 +149,16 @@ pub fn close<T: Transport>(drive: &mut Drive<T>, console: &mut Console) -> Resul
 
 /// Splits `SOURCE[=TARGET]`. A file name may itself hold `=`. Without a target
 /// a directory's contents go to the root, and a file goes there by its name.
+/// `SOURCE=//TARGET` is for a target that holds `=`: no name in it can hold
+/// `//`, so the last `=//` is the separator.
 fn source_and_target(argument: &str) -> Result<(PathBuf, String)> {
     let whole = Path::new(argument);
-    let (source, target) = match argument.rsplit_once('=') {
-        Some((s, t)) if !whole.exists() => (PathBuf::from(s), Some(t.to_string())),
+    let split = match argument.rsplit_once("=//") {
+        Some((s, t)) => Some((s, format!("/{t}"))),
+        None => argument.rsplit_once('=').map(|(s, t)| (s, t.to_string())),
+    };
+    let (source, target) = match split {
+        Some((s, t)) if !whole.exists() => (PathBuf::from(s), Some(t)),
         _ => (whole.to_path_buf(), None),
     };
     let target = match target {
@@ -678,6 +684,19 @@ mod tests {
 
     fn burn_with(d: &mut Drive<SimDrive>, job: &Burn, input: &str) -> (Result<Outcome>, String) {
         talk(input, |c| burn_disc(d, job, c, &AtomicBool::new(false)))
+    }
+
+    #[test]
+    fn a_target_after_a_double_slash_may_hold_an_equals_sign() {
+        for (argument, source, target) in [
+            ("/a/x=y=//top/x=y", "/a/x=y", "/top/x=y"),
+            // The source may end in "=": the last "=//" is the separator.
+            ("/a/v==//v=/f", "/a/v=", "/v=/f"),
+            ("/a=b/c=/d", "/a=b/c", "/d"),
+        ] {
+            let found = source_and_target(argument).unwrap();
+            assert_eq!(found, (PathBuf::from(source), target.to_string()));
+        }
     }
 
     #[test]

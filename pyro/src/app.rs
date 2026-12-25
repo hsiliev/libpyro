@@ -45,6 +45,8 @@ pyro burns discs with its own code.
   pyro eject                      unlock and open the tray
   pyro reload                     eject and load the disc
 
+A target that holds `=` is written SOURCE=//TARGET.
+
 Options:
   -d, --device DEV   the drive; needed when there is more than one
   --config DIR       more drive settings: DIR/<vendor>/<product>.toml
