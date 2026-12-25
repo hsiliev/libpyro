@@ -4,7 +4,8 @@ Each release takes its notes from here: add a section `## <version>` before tagg
 
 ## 0.0.3
 
-- A target name may hold `=`: write it as `SOURCE=//TARGET`.
+- `--map SOURCE TARGET` puts a source on the disc under a name, with nothing
+  read into either: a `=` in a name needs no escaping.
 - `pyro burn` shows how far the writing and the verification have got, down to
   the sector, and names each stretch of bad sectors as soon as it is read.
 - When a session is added, `pyro burn` says from which sector it writes.

@@ -65,7 +65,7 @@ pyro -d /dev/sr0 ls                      # its files
 pyro extract out --image backup.iso      # copy them out; also from a disc
 pyro -d /dev/sr0 check                   # read every file
 pyro burn photos notes.txt=/docs/n.txt   # build an image and write it
-pyro iso -o a.iso a=b=//x=y               # a target that holds "="
+pyro iso -o a.iso --map a=b x=y           # two names, taken as they are
 pyro burn --image backup.iso             # write a finished image
 pyro burn --keep-open photos             # leave the disc open
 pyro burn --keep-open --append more      # add files, keep the earlier ones

@@ -23,6 +23,8 @@ pub enum Source {
 #[derive(Debug, PartialEq)]
 pub struct Burn {
     pub source: Source,
+    /// `--map SOURCE TARGET`, taken as they are, beside the source's files.
+    pub maps: Vec<(String, String)>,
     pub volume: String,
     pub joliet: bool,
     pub udf: Option<Revision>,
@@ -74,6 +76,8 @@ pub enum Command {
         /// The file to write; None to only say how large it would be.
         output: Option<PathBuf>,
         files: Vec<String>,
+        /// `--map SOURCE TARGET`, taken as they are.
+        maps: Vec<(String, String)>,
         volume: String,
         joliet: bool,
         udf: Option<Revision>,
@@ -187,6 +191,7 @@ struct Words {
     rest: Vec<String>,
     values: Vec<(String, String)>,
     flags: Vec<String>,
+    maps: Vec<(String, String)>,
 }
 
 impl Words {
@@ -216,6 +221,14 @@ impl Words {
             Some((n, v)) => (n, Some(v.to_string())),
             None => (arg, None),
         };
+        if name == "--map" {
+            let (None, Some(source), Some(target)) = (given.as_ref(), args.next(), args.next())
+            else {
+                return Err("--map needs a source and a target".into());
+            };
+            self.maps.push((source.clone(), target.clone()));
+            return Ok(());
+        }
         let takes_value = matches!(
             name,
             "-d" | "--device"
@@ -287,6 +300,9 @@ impl Words {
             .or_else(|| self.flags.iter().find(|f| !flags.contains(&f.as_str())));
         if let Some(option) = unknown {
             return Err(format!("unknown option {option} for `{command}`"));
+        }
+        if !self.maps.is_empty() && !matches!(command, "iso" | "burn") {
+            return Err(format!("unknown option --map for `{command}`"));
         }
         match self.rest.first() {
             Some(word) if !matches!(command, "iso" | "burn" | "audio" | "extract") => {
@@ -388,7 +404,7 @@ fn iso(words: Words) -> Result<Command, String> {
     if output.is_some() == words.flag("--size") {
         return Err("iso needs -o FILE, or --size to write none".into());
     }
-    if words.rest.is_empty() {
+    if words.rest.is_empty() && words.maps.is_empty() {
         return Err("nothing to put in the image".into());
     }
     Ok(Command::Iso {
@@ -399,12 +415,14 @@ fn iso(words: Words) -> Result<Command, String> {
         video: video(&words)?,
         boot: boot(&words)?,
         files: words.rest,
+        maps: words.maps,
     })
 }
 
 /// What to burn: a finished image, or files.
 fn source(words: &Words) -> Result<Source, String> {
-    Ok(match (words.value("--image"), words.rest.is_empty()) {
+    let no_files = words.rest.is_empty() && words.maps.is_empty();
+    Ok(match (words.value("--image"), no_files) {
         (Some(_), true) if words.flag("--append") => {
             return Err("a finished image cannot be appended to earlier files".into())
         }
@@ -422,6 +440,7 @@ fn burn(words: Words) -> Result<Command, String> {
     let source = source(&words)?;
     Ok(Command::Burn(Burn {
         source,
+        maps: words.maps.clone(),
         speed: words.speed()?,
         volume: words.volume(),
         joliet: !words.flag("--no-joliet"),
@@ -564,6 +583,7 @@ mod tests {
             command("burn photos notes.txt=/docs/notes.txt"),
             Command::Burn(Burn {
                 source: Source::Files(vec!["photos".into(), "notes.txt=/docs/notes.txt".into()]),
+                maps: Vec::new(),
                 volume: "PYRO".into(),
                 joliet: true,
                 udf: None,
@@ -582,6 +602,7 @@ mod tests {
             command("burn --image x.iso --keep-open --simulate --speed 706 --no-verify"),
             Command::Burn(Burn {
                 source: Source::Image("x.iso".into()),
+                maps: Vec::new(),
                 volume: "PYRO".into(),
                 joliet: true,
                 udf: None,
@@ -738,6 +759,7 @@ mod tests {
                 },
                 output: Some("out.iso".into()),
                 files: vec!["-odd-name".into()],
+                maps: Vec::new(),
                 volume: "BACKUP".into(),
                 joliet: false,
             }
@@ -766,6 +788,22 @@ mod tests {
     }
 
     #[test]
+    fn a_source_and_its_target_can_be_two_arguments() {
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter().map(|&(s, t)| (s.into(), t.into())).collect()
+        };
+        let Command::Burn(burn) = command("burn --map /a=b x=y notes --map -c d/e") else {
+            panic!()
+        };
+        assert_eq!(burn.maps, pairs(&[("/a=b", "x=y"), ("-c", "d/e")]));
+        assert_eq!(burn.source, Source::Files(vec!["notes".into()]));
+        let Command::Iso { files, maps, .. } = command("iso --size --map a b") else {
+            panic!()
+        };
+        assert_eq!((files, maps), (Vec::new(), pairs(&[("a", "b")])));
+    }
+
+    #[test]
     fn mistakes_are_explained() {
         for (text, part) in [
             ("fly", "unknown command"),
@@ -787,6 +825,10 @@ mod tests {
             ("iso files", "-o"),
             ("iso --size -o x.iso files", "--size"),
             ("iso -o x.iso", "nothing to put"),
+            ("burn --map a", "a source and a target"),
+            ("burn --map=a b", "a source and a target"),
+            ("burn --image x.iso --map a b", "not both"),
+            ("info --map a b", "unknown option --map"),
         ] {
             let error = line(text).unwrap_err();
             assert!(error.contains(part), "{text}: {error}");

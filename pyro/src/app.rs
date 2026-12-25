@@ -45,7 +45,7 @@ pyro burns discs with its own code.
   pyro eject                      unlock and open the tray
   pyro reload                     eject and load the disc
 
-A target that holds `=` is written SOURCE=//TARGET.
+--map SOURCE TARGET, as often as needed, takes the two as they are.
 
 Options:
   -d, --device DEV   the drive; needed when there is more than one
@@ -138,10 +138,11 @@ fn list(host: &impl Host, output: &mut dyn Write) -> Result<()> {
 fn iso(
     file: Option<&Path>,
     files: &[String],
+    maps: &[(String, String)],
     options: libpyro::image::Options,
     output: &mut dyn Write,
 ) -> Result<()> {
-    let mut image = run::build(files, &options)?;
+    let mut image = run::build(files, maps, &options)?;
     match file {
         Some(file) => {
             std::io::copy(&mut image, &mut File::create(file)?)?;
@@ -226,6 +227,7 @@ fn execute(
         Command::Iso {
             output: file,
             files,
+            maps,
             volume,
             joliet,
             udf,
@@ -240,7 +242,7 @@ fn execute(
                 boot,
                 ..Default::default()
             };
-            iso(file.as_deref(), &files, options, output)
+            iso(file.as_deref(), &files, &maps, options, output)
         }
         Command::Read { action, image } => {
             return reading(host, &line.common, &action, image, output, console);

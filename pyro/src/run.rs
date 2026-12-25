@@ -149,16 +149,10 @@ pub fn close<T: Transport>(drive: &mut Drive<T>, console: &mut Console) -> Resul
 
 /// Splits `SOURCE[=TARGET]`. A file name may itself hold `=`. Without a target
 /// a directory's contents go to the root, and a file goes there by its name.
-/// `SOURCE=//TARGET` is for a target that holds `=`: no name in it can hold
-/// `//`, so the last `=//` is the separator.
 fn source_and_target(argument: &str) -> Result<(PathBuf, String)> {
     let whole = Path::new(argument);
-    let split = match argument.rsplit_once("=//") {
-        Some((s, t)) => Some((s, format!("/{t}"))),
-        None => argument.rsplit_once('=').map(|(s, t)| (s, t.to_string())),
-    };
-    let (source, target) = match split {
-        Some((s, t)) if !whole.exists() => (PathBuf::from(s), Some(t)),
+    let (source, target) = match argument.rsplit_once('=') {
+        Some((s, t)) if !whole.exists() => (PathBuf::from(s), Some(t.to_string())),
         _ => (whole.to_path_buf(), None),
     };
     let target = match target {
@@ -188,17 +182,24 @@ fn check_not_an_image(files: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn collect(files: &[String]) -> Result<IsoBuilder> {
+fn collect(files: &[String], maps: &[(String, String)]) -> Result<IsoBuilder> {
     let mut builder = IsoBuilder::new();
     for argument in files {
         let (source, target) = source_and_target(argument)?;
         builder.add(&source, &target)?;
     }
+    for (source, target) in maps {
+        builder.add(Path::new(source), target)?;
+    }
     Ok(builder)
 }
 
-pub fn build(files: &[String], options: &image::Options) -> Result<IsoImage> {
-    collect(files)?.build(options)
+pub fn build(
+    files: &[String],
+    maps: &[(String, String)],
+    options: &image::Options,
+) -> Result<IsoImage> {
+    collect(files, maps)?.build(options)
 }
 
 /// The image to burn: a stream and its length.
@@ -211,8 +212,10 @@ enum Image {
 fn measure(job: &Burn) -> Result<u32> {
     match &job.source {
         Source::Files(files) => {
-            check_not_an_image(files)?;
-            Ok(build(files, &image_options(job, 0))?.sectors())
+            if job.maps.is_empty() {
+                check_not_an_image(files)?;
+            }
+            Ok(build(files, &job.maps, &image_options(job, 0))?.sectors())
         }
         Source::Image(path) => {
             let length = std::fs::metadata(path)
@@ -244,7 +247,10 @@ fn image_options(job: &Burn, start: u32) -> image::Options {
 
 fn open_image(job: &Burn, start: u32) -> Result<Image> {
     match &job.source {
-        Source::Files(files) => Ok(Image::Files(build(files, &image_options(job, start))?)),
+        Source::Files(files) => {
+            let options = image_options(job, start);
+            Ok(Image::Files(build(files, &job.maps, &options)?))
+        }
         Source::Image(path) if start == 0 => Ok(Image::File(File::open(path)?)),
         Source::Image(_) => Err(Error::Input(format!(
             "this disc already has a session; an image made for sector 0 cannot follow it \
@@ -506,7 +512,7 @@ fn appended<T: Transport>(
     let Source::Files(files) = &job.source else {
         return Err(Error::Input("only files can be appended".into()));
     };
-    let mut builder = collect(files)?;
+    let mut builder = collect(files, &job.maps)?;
     let kept = keep_previous(drive, &mut builder)?;
     console.say(if kept {
         "The files already on the disc stay visible."
@@ -655,6 +661,7 @@ mod tests {
     fn job(source: Source) -> Burn {
         Burn {
             source,
+            maps: Vec::new(),
             volume: "TEST".into(),
             joliet: true,
             udf: None,
@@ -687,16 +694,19 @@ mod tests {
     }
 
     #[test]
-    fn a_target_after_a_double_slash_may_hold_an_equals_sign() {
-        for (argument, source, target) in [
-            ("/a/x=y=//top/x=y", "/a/x=y", "/top/x=y"),
-            // The source may end in "=": the last "=//" is the separator.
-            ("/a/v==//v=/f", "/a/v=", "/v=/f"),
-            ("/a=b/c=/d", "/a=b/c", "/d"),
-        ] {
-            let found = source_and_target(argument).unwrap();
-            assert_eq!(found, (PathBuf::from(source), target.to_string()));
-        }
+    fn a_mapped_target_is_taken_as_it_is() {
+        let dir = Dir::new("maps");
+        let (sim, mut d) = drive(0x0a);
+        let mapped = Burn {
+            maps: vec![(dir.path("data"), "x=y".into())],
+            ..job(Source::Files(Vec::new()))
+        };
+        let (result, _) = burn_with(&mut d, &mapped, "yes\n");
+        assert_eq!(result.unwrap(), Outcome::Done);
+        let root = sim.state().sectors[&16][158..162].to_vec();
+        let root = u32::from_le_bytes(root.try_into().unwrap());
+        let listed = String::from_utf8_lossy(&sim.state().sectors[&root]).into_owned();
+        assert!(listed.contains("x=y"), "{listed}");
     }
 
     #[test]
