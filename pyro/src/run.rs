@@ -284,6 +284,28 @@ fn show(progress: Progress, last: &mut u32, console: &mut Console) {
     let _ = console.output.flush();
 }
 
+/// Reads a disc back with `read`, showing how far it has got.
+fn read_back<R>(
+    console: &mut Console,
+    read: impl FnOnce(&mut dyn FnMut(u32, u32)) -> Result<R>,
+) -> Result<R> {
+    console.say("Verifying...")?;
+    let mut last = None;
+    let report = read(&mut |done, total| {
+        let percent = (u64::from(done) * 100 / u64::from(total)) as u32;
+        if last != Some(percent) {
+            last = Some(percent);
+            let _ = write!(console.output, "\rverifying {percent:3}%");
+            let _ = console.output.flush();
+        }
+    });
+    // Whatever follows, an error too, starts on its own line.
+    if last.is_some() {
+        let _ = writeln!(console.output);
+    }
+    report
+}
+
 /// How often to look for a tray the user has to push in, and how many times:
 /// ten minutes in all.
 const LOOK_EVERY: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
@@ -320,8 +342,7 @@ fn check_audio<T: Transport>(
     console: &mut Console,
     cancel: &AtomicBool,
 ) -> Result<Outcome> {
-    console.say("Verifying...")?;
-    let report = audio::verify(drive, disc, cancel, &mut |_, _| {})?;
+    let report = read_back(console, |show| audio::verify(drive, disc, cancel, show))?;
     if let (true, Some(offset)) = (report.passed(), report.offset) {
         console.say(&format!(
             "Verified: the disc holds what was sent (drive sample offset {offset})."
@@ -521,8 +542,7 @@ fn check<T: Transport>(
     console: &mut Console,
     cancel: &AtomicBool,
 ) -> Result<Outcome> {
-    console.say("Verifying...")?;
-    let report = verify(drive, written, cancel, &mut |_, _| {})?;
+    let report = read_back(console, |show| verify(drive, written, cancel, show))?;
     if report.passed() {
         console.say("Verified: the disc holds what was sent.")?;
         return Ok(Outcome::Done);
@@ -647,6 +667,7 @@ mod tests {
         for part in [
             "Everything on the disc will be lost",
             "writing 100%",
+            "\rverifying 100%\n",
             "Verified",
         ] {
             assert!(text.contains(part), "{text}");
@@ -887,7 +908,13 @@ mod tests {
         sim.state().read_offset = 7;
         let (result, text) = play(&mut d, &job, "yes\n");
         assert_eq!(result.unwrap(), Outcome::Done, "{text}");
-        for part in ["2 tracks, 1:14", "writing 100%", "Verified", "offset 7"] {
+        for part in [
+            "2 tracks, 1:14",
+            "writing 100%",
+            "\rverifying 100%\n",
+            "Verified",
+            "offset 7",
+        ] {
             assert!(text.contains(part), "{part}: {text}");
         }
     }
