@@ -4,6 +4,8 @@ Each release takes its notes from here: add a section `## <version>` before tagg
 
 ## 0.0.3
 
+- Waits for a tray that has to be pushed in for as long as it takes, instead
+  of giving up after 10 minutes.
 - `--map SOURCE TARGET` puts a source on the disc under a name, with nothing
   read into either: a `=` in a name needs no escaping.
 - `pyro burn` shows how far the writing and the verification have got, down to

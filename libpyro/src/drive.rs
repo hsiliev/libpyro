@@ -191,23 +191,23 @@ impl<T: Transport> Drive<T> {
     }
 
     /// Watches for the user to push in a tray [`Drive::reload`] could not
-    /// close: looks every `every`, at most `looks` times.
+    /// close, for as long as it takes. `pace` says how long to wait before
+    /// each look, counted from 0.
     pub fn wait_for_user(
         &mut self,
-        every: Duration,
-        looks: u32,
+        mut pace: impl FnMut(u32) -> Duration,
         cancel: &AtomicBool,
-    ) -> Result<Reload> {
-        for _ in 0..looks {
+    ) -> Result<()> {
+        for look in 0.. {
             if cancel.load(Ordering::Relaxed) {
                 return Err(Error::Cancelled);
             }
-            std::thread::sleep(every);
+            std::thread::sleep(pace(look));
             if self.wait_loaded()? == Reload::Done {
-                return Ok(Reload::Done);
+                break;
             }
         }
-        Ok(Reload::NeedsUser)
+        Ok(())
     }
 
     /// Waits for a disc just loaded to become readable.

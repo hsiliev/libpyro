@@ -72,8 +72,6 @@ impl<'a> Console<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Done,
-    /// Written, but it could not be checked.
-    Unverified,
     /// The disc does not hold what was sent.
     Damaged,
 }
@@ -337,24 +335,31 @@ fn read_back<R>(
     report
 }
 
-/// How often to look for a tray the user has to push in, and how many times:
-/// ten minutes in all.
-const LOOK_EVERY: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
-const LOOKS: u32 = 120;
+/// How long to wait before a look for a tray the user has to push in: longer
+/// once ten minutes have passed.
+fn pace(look: u32) -> Duration {
+    Duration::from_secs(if look < 120 { 5 } else { 10 })
+}
 
 /// Reloads the disc, waiting for the user to push in a tray that cannot close
-/// itself. Returns false if the disc did not come back.
+/// itself.
 fn reload_disc<T: Transport>(
     drive: &mut Drive<T>,
     console: &mut Console,
     cancel: &AtomicBool,
-) -> Result<bool> {
-    let mut state = drive.reload()?;
-    if state == Reload::NeedsUser {
+) -> Result<()> {
+    if drive.reload()? == Reload::NeedsUser {
         console.say("Push the tray closed. Waiting for the disc (Ctrl-C stops).")?;
-        state = drive.wait_for_user(LOOK_EVERY, LOOKS, cancel)?;
+        let wait = |look| {
+            if cfg!(test) {
+                Duration::ZERO
+            } else {
+                pace(look)
+            }
+        };
+        drive.wait_for_user(wait, cancel)?;
     }
-    Ok(state == Reload::Done)
+    Ok(())
 }
 
 /// Asks before writing, unless it is a test write.
@@ -409,10 +414,8 @@ fn finished<T: Transport>(
         console.say("Test write finished.")?;
     } else if !check {
         console.say("Written, not verified.")?;
-    } else if !reload_disc(drive, console, cancel)? {
-        console.say("Written, but the disc could not be reloaded to verify it.")?;
-        return Ok(Outcome::Unverified);
     } else {
+        reload_disc(drive, console, cancel)?;
         return read_back(drive, console);
     }
     Ok(Outcome::Done)
@@ -1054,10 +1057,19 @@ mod tests {
     }
 
     #[test]
-    fn a_tray_nobody_pushes_in_is_given_up_on() {
-        let (result, text) = burn_on_a_slim_drive("tray-open", None, &AtomicBool::new(false));
-        assert_eq!(result.unwrap(), Outcome::Unverified, "{text}");
-        assert!(text.contains("could not be reloaded"), "{text}");
+    fn a_tray_pushed_in_after_an_hour_is_still_verified() {
+        let (result, text) = burn_on_a_slim_drive("tray-late", Some(420), &AtomicBool::new(false));
+        assert_eq!(result.unwrap(), Outcome::Done, "{text}");
+        assert!(text.contains("Verified"), "{text}");
+    }
+
+    #[test]
+    fn the_tray_is_looked_at_less_often_after_ten_minutes() {
+        let waited: Duration = (0..120).map(pace).sum();
+        assert_eq!(waited, Duration::from_secs(600));
+        assert_eq!(pace(119), Duration::from_secs(5));
+        assert_eq!(pace(120), Duration::from_secs(10));
+        assert_eq!(pace(100_000), Duration::from_secs(10));
     }
 
     #[test]

@@ -80,7 +80,7 @@ For audio: --keep-open, --simulate, --speed, --no-verify, and
   --spare SIZE       format: spare areas: none (BD-RE), least or most
   --no-gap           no two-second pause between tracks
 
-Exit status: 0 done, 1 failed, 2 wrong usage, 3 written but not verified.";
+Exit status: 0 done, 1 failed, 2 wrong usage.";
 
 /// Drive settings: what is installed with a database, then the machine's, the
 /// user's and the ones named on the command line, each over the one before.
@@ -275,7 +275,6 @@ pub fn main(
     let result = execute(host, line, output, &mut console);
     let message = match result {
         Ok(Outcome::Done) => return 0,
-        Ok(Outcome::Unverified) => return 3,
         Ok(Outcome::Damaged) => return 1,
         Err(Error::Cancelled) => "cancelled. An unfinished disc must not be relied on.".into(),
         Err(e) => e.to_string(),

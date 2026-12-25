@@ -91,8 +91,9 @@ pyro eject                               # unlock and open the tray
 `pyro help` lists all options. With more than one drive, `-d` is required.
 pyro asks before it destroys data (`-y` to skip the question), verifies each
 burn, and on Ctrl-C ends the burn and unlocks the tray.
-If the tray cannot close itself, pyro asks you to push it in and looks every
-5 seconds for up to 10 minutes; no key press is needed.
+If the tray cannot close itself, pyro asks you to push it in and waits until you
+do, looking every 5 seconds, and every 10 after 10 minutes; no key press is
+needed.
 
 ## Drive settings
 

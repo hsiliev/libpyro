@@ -108,11 +108,16 @@ fn a_tray_is_watched_until_the_user_pushes_it_in() {
             Drive::new(sim.clone(), config).unwrap()
         });
         assert_eq!(d.reload().unwrap(), Reload::NeedsUser);
-        d.wait_for_user(Duration::ZERO, 3, &AtomicBool::new(cancel))
+        let mut looks = Vec::new();
+        let pace = |look| {
+            looks.push(look);
+            Duration::ZERO
+        };
+        d.wait_for_user(pace, &AtomicBool::new(cancel))
+            .map(|()| looks)
     };
-    assert_eq!(watched(Some(2), false).unwrap(), Reload::Done);
-    assert_eq!(watched(Some(3), false).unwrap(), Reload::NeedsUser);
-    assert!(matches!(watched(Some(0), true), Err(Error::Cancelled)));
+    assert_eq!(watched(Some(2), false).unwrap(), [0, 1, 2]);
+    assert!(matches!(watched(None, true), Err(Error::Cancelled)));
 }
 
 #[test]
