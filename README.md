@@ -126,7 +126,7 @@ over the one before: `/usr/share/pyro/drives`, `/etc/pyro/drives`,
 ## Install
 
 On Debian, Ubuntu or Linux Mint, take `pyro_<version>_amd64.deb` from a release
-(releases after 0.0.3 have it):
+(0.0.3 or later):
 
 ```sh
 sudo apt install ./pyro_<version>_amd64.deb
