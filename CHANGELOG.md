@@ -4,7 +4,10 @@ Each release takes its notes from here: add a section `## <version>` before tagg
 
 ## 0.0.3
 
-- `pyro burn` shows how far the verification has got, as a percentage.
+- `pyro burn` shows how far the writing and the verification have got, down to
+  the sector, and names each stretch of bad sectors as soon as it is read.
+- When a session is added, `pyro burn` says from which sector it writes.
+- The library's `verify` passes each bad range to its progress callback.
 - `pyro` is also released as a Debian package, `pyro_0.0.3_amd64.deb`, for
   Debian, Ubuntu and Linux Mint: `sudo apt install ./pyro_0.0.3_amd64.deb`.
 

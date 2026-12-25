@@ -45,7 +45,7 @@ fn read_back(sim: &SimDrive, start: u32, sectors: u32) -> Vec<u8> {
 
 fn check(drive: &mut Drive<SimDrive>, written: &Written) {
     assert_eq!(drive.reload().unwrap(), Reload::Done);
-    let report = verify(drive, written, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+    let report = verify(drive, written, &AtomicBool::new(false), &mut |_, _, _| {}).unwrap();
     assert!(report.passed(), "{report:?}");
 }
 
@@ -213,7 +213,12 @@ fn verify_reports_damage() {
     let written = run(&mut d, 128, &Options::default()).unwrap();
     sim.state().sectors.remove(&40);
     sim.state().sectors.get_mut(&100).unwrap()[0] ^= 1;
-    let report = verify(&mut d, &written, &AtomicBool::new(false), &mut |_, _| {}).unwrap();
+    let mut bad = Vec::new();
+    let report = verify(&mut d, &written, &AtomicBool::new(false), &mut |_, _, b| {
+        bad.extend(b)
+    })
+    .unwrap();
+    assert_eq!(bad, [(32, 32), (96, 32)]); // each as soon as it is read
     assert_eq!(report.unreadable, [(32, 32)]);
     assert_eq!(report.different, [(96, 32)]);
 }

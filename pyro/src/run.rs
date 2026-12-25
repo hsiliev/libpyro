@@ -253,6 +253,9 @@ fn describe(plan: &Plan, append: bool, console: &mut Console) -> Result<()> {
         (u64::from(plan.sectors) * SECTOR as u64).div_ceil(1 << 20),
         plan.disc.profile
     ))?;
+    if plan.start > 0 {
+        console.say(&format!("Writing from sector {}.", plan.start))?;
+    }
     if plan.disc.profile.family() == Family::Overwritable && plan.start == 0 {
         console.say("Everything on the disc will be lost.")?;
     } else if plan.start > 0 && !append {
@@ -272,35 +275,51 @@ fn show(progress: Progress, last: &mut u32, console: &mut Console) {
             total,
             buffer,
         } => {
-            let percent = (u64::from(done) * 100 / u64::from(total)) as u32;
-            if percent == *last {
+            let Some(percent) = moved(done, total, last) else {
                 return;
-            }
-            *last = percent;
-            write!(console.output, "\rwriting {percent:3}%  buffer {buffer:3}%")
+            };
+            write!(
+                console.output,
+                "\rwriting {percent:3}%  buffer {buffer:3}%  sector {done}/{total}"
+            )
         }
         Progress::Closing => writeln!(console.output, "\nclosing..."),
     };
     let _ = console.output.flush();
 }
 
-/// Reads a disc back with `read`, showing how far it has got.
+/// The percentage to show if `done` of `total` has moved on by a thousandth,
+/// which is what `last` remembers.
+fn moved(done: u32, total: u32, last: &mut u32) -> Option<u64> {
+    let thousandth = (u64::from(done) * 1000 / u64::from(total)) as u32;
+    (thousandth != *last).then(|| {
+        *last = thousandth;
+        u64::from(thousandth) / 10
+    })
+}
+
+/// Reads a disc back with `read`, showing how far it has got and, as each is
+/// found, the ranges that did not survive.
 fn read_back<R>(
     console: &mut Console,
-    read: impl FnOnce(&mut dyn FnMut(u32, u32)) -> Result<R>,
+    read: impl FnOnce(&mut dyn FnMut(u32, u32, Option<(u32, u32)>)) -> Result<R>,
 ) -> Result<R> {
     console.say("Verifying...")?;
-    let mut last = None;
-    let report = read(&mut |done, total| {
-        let percent = (u64::from(done) * 100 / u64::from(total)) as u32;
-        if last != Some(percent) {
-            last = Some(percent);
-            let _ = write!(console.output, "\rverifying {percent:3}%");
-            let _ = console.output.flush();
+    let mut last = u32::MAX;
+    let report = read(&mut |done, total, bad| {
+        if let Some((sector, count)) = bad {
+            let _ = write!(console.output, "\nbad sectors {sector} {count}\n");
         }
+        if let Some(percent) = moved(done, total, &mut last) {
+            let _ = write!(
+                console.output,
+                "\rverifying {percent:3}%  sector {done}/{total}"
+            );
+        }
+        let _ = console.output.flush();
     });
     // Whatever follows, an error too, starts on its own line.
-    if last.is_some() {
+    if last != u32::MAX {
         let _ = writeln!(console.output);
     }
     report
@@ -342,7 +361,9 @@ fn check_audio<T: Transport>(
     console: &mut Console,
     cancel: &AtomicBool,
 ) -> Result<Outcome> {
-    let report = read_back(console, |show| audio::verify(drive, disc, cancel, show))?;
+    let report = read_back(console, |show| {
+        audio::verify(drive, disc, cancel, &mut |done, total| show(done, total, None))
+    })?;
     if let (true, Some(offset)) = (report.passed(), report.offset) {
         console.say(&format!(
             "Verified: the disc holds what was sent (drive sample offset {offset})."
@@ -667,7 +688,8 @@ mod tests {
         for part in [
             "Everything on the disc will be lost",
             "writing 100%",
-            "\rverifying 100%\n",
+            "%  sector ",
+            "\rverifying 100%  sector ",
             "Verified",
         ] {
             assert!(text.contains(part), "{text}");
@@ -732,6 +754,7 @@ mod tests {
         burn_with(&mut d, &job, "yes\n").0.unwrap();
         let (result, text) = burn_with(&mut d, &job, "yes\n");
         assert_eq!(result.unwrap(), Outcome::Done);
+        assert!(text.contains("\nWriting from sector "), "{text}");
         assert!(
             text.contains("earlier sessions will not be visible"),
             "{text}"
@@ -911,7 +934,7 @@ mod tests {
         for part in [
             "2 tracks, 1:14",
             "writing 100%",
-            "\rverifying 100%\n",
+            "\rverifying 100%  sector ",
             "Verified",
             "offset 7",
         ] {
@@ -964,6 +987,7 @@ mod tests {
         sim.state().sectors.insert(3, vec![0; SECTOR]);
         let (result, text) = talk("", |c| check(&mut d, &written, c, &cancel));
         assert_eq!(result.unwrap(), Outcome::Damaged);
+        assert!(text.contains("\nbad sectors 0 16\n"), "{text}");
         assert!(text.contains("VERIFY FAILED"), "{text}");
     }
 

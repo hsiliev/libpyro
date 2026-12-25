@@ -23,11 +23,14 @@ impl Report {
 
 /// Compares the disc with what [`crate::burn::burn`] sent. Reload the disc
 /// first ([`Drive::reload`]), or the drive may answer from a stale view.
+///
+/// `progress` gets the sectors checked so far, the sectors to check, and the
+/// range just read if it did not survive.
 pub fn verify<T: Transport>(
     drive: &mut Drive<T>,
     written: &Written,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(u32, u32),
+    progress: &mut dyn FnMut(u32, u32, Option<(u32, u32)>),
 ) -> Result<Report> {
     let mut report = Report::default();
     let mut buf = vec![0; written.chunk as usize * SECTOR];
@@ -39,16 +42,20 @@ pub fn verify<T: Transport>(
         let count = written.chunk.min(written.sectors - done);
         let data = &mut buf[..count as usize * SECTOR];
         let lba = written.start + done;
-        match drive.mmc.read(lba, data) {
-            Ok(()) if crc32(data) == expected => {}
-            Ok(()) => report.different.push((lba, count)),
+        let failed = match drive.mmc.read(lba, data) {
+            Ok(()) if crc32(data) == expected => None,
+            Ok(()) => Some(&mut report.different),
             Err(Error::Scsi(e)) if e.sense.is_some_and(|s| !s.is_no_medium()) => {
-                report.unreadable.push((lba, count))
+                Some(&mut report.unreadable)
             }
             Err(e) => return Err(e),
-        }
+        };
+        let bad = failed.map(|list| {
+            list.push((lba, count));
+            (lba, count)
+        });
         done += count;
-        progress(done, written.sectors);
+        progress(done, written.sectors, bad);
     }
     Ok(report)
 }
