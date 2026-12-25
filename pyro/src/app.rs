@@ -38,6 +38,7 @@ pyro burns discs with its own code.
   pyro burn --image FILE          write a finished image
   pyro audio TRACK.wav...         write an audio CD (44.1 kHz 16-bit stereo)
   pyro iso -o FILE SOURCE...      build an image file
+  pyro iso --size SOURCE...       only say how many sectors it would take
   pyro blank [--full]             erase a CD-RW or DVD-RW
   pyro format                     format a rewritable disc, or a blank BD-R
   pyro close                      close a session an interrupted burn left open
@@ -131,10 +132,21 @@ fn list(host: &impl Host, output: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
-fn iso(output: &Path, files: &[String], options: libpyro::image::Options) -> Result<()> {
+/// Builds an image into `file`, or without one says how large it would be.
+fn iso(
+    file: Option<&Path>,
+    files: &[String],
+    options: libpyro::image::Options,
+    output: &mut dyn Write,
+) -> Result<()> {
     let mut image = run::build(files, &options)?;
-    std::io::copy(&mut image, &mut File::create(output)?)?;
-    Ok(())
+    match file {
+        Some(file) => {
+            std::io::copy(&mut image, &mut File::create(file)?)?;
+            Ok(())
+        }
+        None => say(output, &format!("{} sectors", image.sectors())),
+    }
 }
 
 /// The commands on a drive that change the disc or the tray.
@@ -210,7 +222,7 @@ fn execute(
         Command::Drives => list(host, output),
         Command::Info => info(host, &line.common, output),
         Command::Iso {
-            output,
+            output: file,
             files,
             volume,
             joliet,
@@ -226,7 +238,7 @@ fn execute(
                 boot,
                 ..Default::default()
             };
-            iso(&output, &files, options)
+            iso(file.as_deref(), &files, options, output)
         }
         Command::Read { action, image } => {
             return reading(host, &line.common, &action, image, output, console);
@@ -317,6 +329,24 @@ mod tests {
         let code = main(&args, host, &mut input.as_bytes(), &mut out, &mut errors);
         let text = |b| String::from_utf8(b).unwrap();
         (code, text(out), text(errors))
+    }
+
+    #[test]
+    fn the_size_of_an_image_is_told_without_writing_it() {
+        let dir = std::env::temp_dir().join(format!("pyro-size-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        std::fs::write(dir.join("in/a.txt"), vec![1; 5000]).unwrap();
+        let (files, iso) = (dir.join("in"), dir.join("a.iso"));
+        for udf in ["", "--udf-version 2.50"] {
+            let size = format!("iso --size {udf} {}", files.display());
+            let (code, out, errors) = pyro(&host(1), &size, "");
+            assert_eq!((code, errors.as_str()), (0, ""), "{udf}");
+            let build = format!("iso -o {} {udf} {}", iso.display(), files.display());
+            assert_eq!(pyro(&host(1), &build, "").0, 0);
+            let sectors = std::fs::metadata(&iso).unwrap().len() / 2048;
+            assert_eq!(out, format!("{sectors} sectors\n"), "{udf}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

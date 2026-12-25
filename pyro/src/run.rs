@@ -362,7 +362,9 @@ fn check_audio<T: Transport>(
     cancel: &AtomicBool,
 ) -> Result<Outcome> {
     let report = read_back(console, |show| {
-        audio::verify(drive, disc, cancel, &mut |done, total| show(done, total, None))
+        audio::verify(drive, disc, cancel, &mut |done, total| {
+            show(done, total, None)
+        })
     })?;
     if let (true, Some(offset)) = (report.passed(), report.offset) {
         console.say(&format!(

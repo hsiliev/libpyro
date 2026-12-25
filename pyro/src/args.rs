@@ -71,7 +71,8 @@ pub enum Command {
     Drives,
     Info,
     Iso {
-        output: PathBuf,
+        /// The file to write; None to only say how large it would be.
+        output: Option<PathBuf>,
         files: Vec<String>,
         volume: String,
         joliet: bool,
@@ -130,6 +131,7 @@ fn allowed(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--grub-mbr",
             ],
             &[
+                "--size",
                 "--no-joliet",
                 "--udf",
                 "--dvd-video",
@@ -382,7 +384,10 @@ fn boot(words: &Words) -> Result<Boot, String> {
 }
 
 fn iso(words: Words) -> Result<Command, String> {
-    let output = words.value("-o").ok_or("iso needs -o FILE")?.into();
+    let output = words.value("-o").map(PathBuf::from);
+    if output.is_some() == words.flag("--size") {
+        return Err("iso needs -o FILE, or --size to write none".into());
+    }
     if words.rest.is_empty() {
         return Err("nothing to put in the image".into());
     }
@@ -731,7 +736,7 @@ mod tests {
                     mbr: None,
                     info_table: true,
                 },
-                output: "out.iso".into(),
+                output: Some("out.iso".into()),
                 files: vec!["-odd-name".into()],
                 volume: "BACKUP".into(),
                 joliet: false,
@@ -780,6 +785,7 @@ mod tests {
             ("info --full", "unknown option"),
             ("info extra", "unexpected"),
             ("iso files", "-o"),
+            ("iso --size -o x.iso files", "--size"),
             ("iso -o x.iso", "nothing to put"),
         ] {
             let error = line(text).unwrap_err();

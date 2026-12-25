@@ -8,6 +8,8 @@ Each release takes its notes from here: add a section `## <version>` before tagg
   the sector, and names each stretch of bad sectors as soon as it is read.
 - When a session is added, `pyro burn` says from which sector it writes.
 - The library's `verify` passes each bad range to its progress callback.
+- `pyro iso --size` says how many sectors an image would take, without reading
+  the files or writing anything.
 - `pyro` is also released as a Debian package, `pyro_0.0.3_amd64.deb`, for
   Debian, Ubuntu and Linux Mint: `sudo apt install ./pyro_0.0.3_amd64.deb`.
 

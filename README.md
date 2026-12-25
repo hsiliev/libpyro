@@ -79,6 +79,7 @@ pyro burn --layer-break 2000000 dir/     # where a DVD±R DL changes layer
 pyro format --spare none                 # a BD-RE without spare areas
 pyro format --spare least                # spare areas on a blank BD-R, for good
 pyro iso -o backup.iso photos            # build an image only
+pyro iso --size --udf photos             # how many sectors it would take
 pyro burn --udf-version 2.50 films/       # with UDF 2.50
 pyro check                               # read every file of the disc
 pyro check --against photos              # compare the disc with a directory
