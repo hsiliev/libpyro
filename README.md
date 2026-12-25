@@ -5,10 +5,6 @@ command line tool `pyro`. It talks to the drive with its own MMC commands and
 builds disc images itself: no external burning programs and no burning or
 filesystem libraries.
 
-Data burns have worked on CD-R, CD-RW, DVD+RW and
-DVD-R, and audio CDs on CD-RW, in three drives. DVD+R, dual layer and Blu-ray
-are tested only against a simulated drive.
-
 Please report problems in the
 [issue tracker](https://github.com/hsiliev/libpyro/issues).
 
