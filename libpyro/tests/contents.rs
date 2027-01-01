@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, UNIX_EPOCH};
 
-use libpyro::image::{Contents, Difference, IsoBuilder, Kind, Options};
+use libpyro::image::{Contents, Difference, IsoBuilder, Kind, Options, Step};
 use libpyro::udf::Sectors;
 use libpyro::{Error, SECTOR};
 
@@ -371,17 +371,40 @@ fn a_disc_is_compared_with_the_tree_it_was_burned_from() {
         .read_to_end(&mut image)
         .unwrap();
     let mut contents = Contents::open(Cursor::new(image), 0).unwrap();
+    let mut told = Vec::new();
     let mut compare = |builder: &IsoBuilder| {
-        contents
-            .compare_tree(builder, &AtomicBool::new(false), &mut |_, _| {})
-            .unwrap()
+        told.clear();
+        let found = contents
+            .compare_tree(
+                builder,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+                &mut |step| {
+                    told.push(match step {
+                        Step::Reading(path) => (path.to_path_buf(), None),
+                        Step::Found(path, difference) => (path.to_path_buf(), Some(difference)),
+                    })
+                },
+            )
+            .unwrap();
+        (found, told.clone())
     };
-    let same = compare(&tree("/empty"));
+    let (same, steps) = compare(&tree("/empty"));
+    // Each file as it is taken up; a directory is not one.
+    assert_eq!(steps, [("a/renamed".into(), None), ("empty".into(), None)]);
     assert_eq!(
         (same.differences, same.matching, same.files),
         (vec![], 2, 2)
     );
-    let other = compare(&tree("/elsewhere"));
+    let (other, steps) = compare(&tree("/elsewhere"));
+    assert_eq!(
+        steps,
+        [
+            ("a/renamed".into(), None),
+            ("empty".into(), Some(Difference::Extra)),
+            ("elsewhere".into(), Some(Difference::Missing)),
+        ]
+    );
     assert_eq!(
         other.differences,
         [

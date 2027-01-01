@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use libpyro::image::{Contents, Difference, Item, Kind};
+use libpyro::image::{Contents, Difference, Item, Kind, Step};
 use libpyro::udf::Sectors;
 use libpyro::{Error, Result};
 
@@ -95,18 +95,36 @@ fn compare<S: Sectors>(
 fn compare_files<S: Sectors>(
     contents: &mut Contents<S>,
     maps: &[(String, String)],
+    each: bool,
     output: &mut dyn Write,
     console: &mut Console,
     cancel: &AtomicBool,
 ) -> Result<Outcome> {
     let tree = collect(&[], maps)?;
-    let found = contents.compare_tree(&tree, cancel, &mut percent(console.output))?;
+    // The first failure to name something; the comparison goes on.
+    let mut failed = Ok(());
+    let mut tell = |step: Step| {
+        let (kind, path) = match step {
+            Step::Reading(path) => ("file", path),
+            Step::Found(path, difference) => (what(difference), path),
+        };
+        if each && failed.is_ok() {
+            // The line of the progress does not end: begin a new one.
+            failed =
+                writeln!(output, "\n{kind}: {}", printable(path)).and_then(|()| output.flush());
+        }
+    };
+    let found = contents.compare_tree(&tree, cancel, &mut percent(console.output), &mut tell)?;
+    failed?;
     console.say("")?;
     console.say(&format!(
         "{} of {} files match.",
         found.matching, found.files
     ))?;
     let same = "The disc holds what was given.";
+    if each && !found.differences.is_empty() {
+        return Ok(Outcome::Damaged);
+    }
     differences(&found.differences, same, output, console)
 }
 
@@ -148,8 +166,8 @@ fn run<S: Sectors>(
         Read::Compare(directory) => {
             return compare(&mut contents, directory, output, console, cancel)
         }
-        Read::CompareFiles(maps) => {
-            return compare_files(&mut contents, maps, output, console, cancel)
+        Read::CompareFiles(maps, each) => {
+            return compare_files(&mut contents, maps, *each, output, console, cancel)
         }
     }
     Ok(Outcome::Done)

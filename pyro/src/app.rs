@@ -33,6 +33,7 @@ pyro burns discs with its own code.
   pyro check                      read every file of a disc
   pyro check --against DIR        compare the disc with a directory
   pyro check --map SOURCE TARGET  ... or with what burn makes of these
+                                  (--each names the files as it goes)
                                   (ls, extract and check take --image FILE)
   pyro info                       show the disc in the drive
   pyro burn SOURCE[=TARGET]...    build an image from files and write it
@@ -466,6 +467,19 @@ mod tests {
             (true, "only on the disc: a?b\nmissing: other\n")
         );
         assert!(errors.contains("0 of 1 files match."), "{errors}");
+        // Told as it goes: each file, and each problem once.
+        let each = |target: &str| {
+            let words = ["check", "--each", "--map", &file, target].map(String::from);
+            run_words(&host, &words, "")
+        };
+        let (code, out, errors) = each("/a\tb");
+        assert_eq!((code, out.as_str()), (0, "\nfile: a?b\n"), "{errors}");
+        let (code, out, _) = each("/other");
+        assert_eq!(
+            (code != 0, out.as_str()),
+            (true, "\nonly on the disc: a?b\n\nmissing: other\n")
+        );
+        assert_eq!(pyro(&host, "check --each", "").0, 2);
         std::fs::write(dir.join("in/a\tb"), "other").unwrap();
         std::fs::write(dir.join("in/new"), "").unwrap();
         let against = format!("check --against {}", dir.join("in").display());

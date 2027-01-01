@@ -27,6 +27,14 @@ pub enum Difference {
     Unreadable,
 }
 
+/// What `compare_tree` is doing, told as it happens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step<'a> {
+    /// A file is about to be compared.
+    Reading(&'a Path),
+    Found(&'a Path, Difference),
+}
+
 /// How what a disc holds compares with a tree.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Comparison {
@@ -89,7 +97,8 @@ impl<S: Sectors> Contents<S> {
         fs::read_dir(&full).map_err(|e| at_path(directory, e))?;
         let mut tree = IsoBuilder::new();
         tree.add(&full, "/")?;
-        Ok(self.compare_tree(&tree, cancel, progress)?.differences)
+        let found = self.compare_tree(&tree, cancel, progress, &mut |_| {})?;
+        Ok(found.differences)
     }
 
     /// The same for the tree a disc would be burned from.
@@ -98,6 +107,7 @@ impl<S: Sectors> Contents<S> {
         tree: &IsoBuilder,
         cancel: &AtomicBool,
         progress: &mut Progress,
+        each: &mut dyn FnMut(Step),
     ) -> Result<Comparison> {
         let mut there = BTreeMap::new();
         flatten(&tree.root, Path::new(""), &mut there);
@@ -110,6 +120,9 @@ impl<S: Sectors> Contents<S> {
             meter.go_on()?;
             let before = meter.done;
             let wanted = there.remove(&item.path);
+            if item.kind == Kind::File && wanted.is_some() {
+                each(Step::Reading(&item.path));
+            }
             let difference = match wanted {
                 None => Some(Difference::Extra),
                 Some(content) => differs(&mut self.reader, item, content, &mut meter)?,
@@ -120,9 +133,15 @@ impl<S: Sectors> Contents<S> {
             if difference.is_none() && wanted.as_ref().is_some_and(is_file) {
                 matching += 1;
             }
-            found.extend(difference.map(|d| (item.path.clone(), d)));
+            if let Some(difference) = difference {
+                each(Step::Found(&item.path, difference));
+                found.push((item.path.clone(), difference));
+            }
         }
-        found.extend(there.into_keys().map(|p| (p, Difference::Missing)));
+        for path in there.into_keys() {
+            each(Step::Found(&path, Difference::Missing));
+            found.push((path, Difference::Missing));
+        }
         found.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(Comparison {
             differences: found,

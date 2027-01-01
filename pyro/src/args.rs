@@ -64,8 +64,9 @@ pub enum Read {
     Check,
     /// Compare the disc with a directory.
     Compare(PathBuf),
-    /// Compare it with what `burn` would make of `--map SOURCE TARGET`.
-    CompareFiles(Vec<(String, String)>),
+    /// Compare it with what `burn` would make of `--map SOURCE TARGET`,
+    /// with `--each` naming files as they are taken up.
+    CompareFiles(Vec<(String, String)>, bool),
 }
 
 #[derive(Debug, PartialEq)]
@@ -145,7 +146,8 @@ fn allowed(command: &str) -> Option<(&'static [&'static str], &'static [&'static
                 "--boot-info-table",
             ],
         ),
-        "ls" | "extract" | "check" => (reading_values(command), &[]),
+        "ls" | "extract" => (reading_values(command), &[]),
+        "check" => (reading_values(command), &["--each"]),
         "audio" => (
             &["--speed", "--title", "--performer"],
             &[
@@ -494,13 +496,16 @@ fn read(name: &str, words: Words) -> Result<Command, String> {
     let image = words.value("--image").map(PathBuf::from);
     let action = match (name, words.rest.as_slice()) {
         ("ls", _) => Read::List,
+        ("check", _) if words.flag("--each") && words.maps.is_empty() => {
+            return Err("--each goes with --map".into())
+        }
         ("check", _) => match words.value("--against") {
             Some(_) if !words.maps.is_empty() => {
                 return Err("give --against or --map, not both".into())
             }
             Some(directory) => Read::Compare(directory.into()),
             None if words.maps.is_empty() => Read::Check,
-            None => Read::CompareFiles(words.maps.clone()),
+            None => Read::CompareFiles(words.maps.clone(), words.flag("--each")),
         },
         (_, [directory]) => Read::Extract(directory.into()),
         _ => return Err("extract needs one directory to extract into".into()),
@@ -794,7 +799,10 @@ mod tests {
         assert_eq!(
             command("check --map /a x --map /b y/z"),
             read(
-                Read::CompareFiles(vec![("/a".into(), "x".into()), ("/b".into(), "y/z".into())]),
+                Read::CompareFiles(
+                    vec![("/a".into(), "x".into()), ("/b".into(), "y/z".into())],
+                    false
+                ),
                 None
             )
         );
