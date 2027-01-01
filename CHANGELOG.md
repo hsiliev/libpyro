@@ -2,6 +2,14 @@
 
 Each release takes its notes from here: add a section `## <version>` before tagging.
 
+## 0.0.5
+
+- `pyro burn --each` names each file as it is written and read back, and the
+  files on bad sectors as soon as they are found. It does so for a finished
+  image too, if its files can be read.
+- The library tells where each file of an image lies, and `verify` whether a bad
+  range was unreadable or differs.
+
 ## 0.0.4
 
 - `pyro check --map SOURCE TARGET` compares a disc with what `burn` would make of
