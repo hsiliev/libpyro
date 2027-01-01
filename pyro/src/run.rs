@@ -180,7 +180,7 @@ fn check_not_an_image(files: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn collect(files: &[String], maps: &[(String, String)]) -> Result<IsoBuilder> {
+pub fn collect(files: &[String], maps: &[(String, String)]) -> Result<IsoBuilder> {
     let mut builder = IsoBuilder::new();
     for argument in files {
         let (source, target) = source_and_target(argument)?;

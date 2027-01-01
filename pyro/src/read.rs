@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use libpyro::image::{Contents, Difference, Item, Kind};
@@ -10,7 +10,7 @@ use libpyro::udf::Sectors;
 use libpyro::{Error, Result};
 
 use crate::args::Read;
-use crate::run::{Console, Outcome};
+use crate::run::{collect, Console, Outcome};
 
 /// A name from a disc, without characters that could drive the terminal.
 fn printable(path: &Path) -> String {
@@ -78,16 +78,42 @@ fn compare<S: Sectors>(
 ) -> Result<Outcome> {
     let found = contents.compare(directory, cancel, &mut percent(console.output))?;
     console.say("")?;
-    for (path, difference) in &found {
+    let same = format!("The disc holds what {} does.", printable(directory));
+    differences(&found, &same, output, console)
+}
+
+fn compare_files<S: Sectors>(
+    contents: &mut Contents<S>,
+    maps: &[(String, String)],
+    output: &mut dyn Write,
+    console: &mut Console,
+    cancel: &AtomicBool,
+) -> Result<Outcome> {
+    let tree = collect(&[], maps)?;
+    let found = contents.compare_tree(&tree, cancel, &mut percent(console.output))?;
+    console.say("")?;
+    console.say(&format!(
+        "{} of {} files match.",
+        found.matching, found.files
+    ))?;
+    let same = "The disc holds what was given.";
+    differences(&found.differences, same, output, console)
+}
+
+/// Lists what differs, or says `same` if nothing does.
+fn differences(
+    found: &[(PathBuf, Difference)],
+    same: &str,
+    output: &mut dyn Write,
+    console: &mut Console,
+) -> Result<Outcome> {
+    for (path, difference) in found {
         writeln!(output, "{}: {}", what(*difference), printable(path))?;
     }
     if !found.is_empty() {
         return Ok(Outcome::Damaged);
     }
-    console.say(&format!(
-        "The disc holds what {} does.",
-        printable(directory)
-    ))?;
+    console.say(same)?;
     Ok(Outcome::Done)
 }
 
@@ -111,6 +137,9 @@ fn run<S: Sectors>(
         Read::Check => return check(&mut contents, output, console, cancel),
         Read::Compare(directory) => {
             return compare(&mut contents, directory, output, console, cancel)
+        }
+        Read::CompareFiles(maps) => {
+            return compare_files(&mut contents, maps, output, console, cancel)
         }
     }
     Ok(Outcome::Done)

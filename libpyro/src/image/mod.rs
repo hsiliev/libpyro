@@ -13,7 +13,7 @@ mod rockridge;
 mod tree;
 
 pub use boot::{Boot, Mbr, MbrStyle};
-pub use compare::Difference;
+pub use compare::{Comparison, Difference};
 pub(crate) use contents::{copy_run, Borrowed};
 pub use contents::{Contents, Item, Kind, Progress};
 pub(crate) use iso9660::civil;

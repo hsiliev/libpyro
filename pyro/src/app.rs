@@ -32,6 +32,7 @@ pyro burns discs with its own code.
   pyro extract DIR                copy the files into a new or empty directory
   pyro check                      read every file of a disc
   pyro check --against DIR        compare the disc with a directory
+  pyro check --map SOURCE TARGET  ... or with what burn makes of these
                                   (ls, extract and check take --image FILE)
   pyro info                       show the disc in the drive
   pyro burn SOURCE[=TARGET]...    build an image from files and write it
@@ -328,8 +329,12 @@ mod tests {
     /// Returns the exit status, standard output and standard error.
     fn pyro(host: &Fake, command: &str, input: &str) -> (u8, String, String) {
         let args: Vec<String> = command.split_whitespace().map(String::from).collect();
+        run_words(host, &args, input)
+    }
+
+    fn run_words(host: &Fake, args: &[String], input: &str) -> (u8, String, String) {
         let (mut out, mut errors) = (Vec::new(), Vec::new());
-        let code = main(&args, host, &mut input.as_bytes(), &mut out, &mut errors);
+        let code = main(args, host, &mut input.as_bytes(), &mut out, &mut errors);
         let text = |b| String::from_utf8(b).unwrap();
         (code, text(out), text(errors))
     }
@@ -445,6 +450,22 @@ mod tests {
             assert_eq!((code, out.as_str()), (0, ""), "{errors}");
             assert!(errors.contains("holds what"), "{errors}");
         }
+        // The files a disc was burned from, named as `burn` takes them.
+        let file = dir.join("in/a\tb").display().to_string();
+        let check = |target: &str| {
+            let words = ["check", "--map", &file, target].map(String::from);
+            run_words(&host, &words, "")
+        };
+        let (code, out, errors) = check("/a\tb");
+        assert_eq!((code, out.as_str()), (0, ""), "{errors}");
+        assert!(errors.contains("1 of 1 files match."), "{errors}");
+        assert!(errors.contains("holds what was given"), "{errors}");
+        let (code, out, errors) = check("/other");
+        assert_eq!(
+            (code != 0, out.as_str()),
+            (true, "only on the disc: a?b\nmissing: other\n")
+        );
+        assert!(errors.contains("0 of 1 files match."), "{errors}");
         std::fs::write(dir.join("in/a\tb"), "other").unwrap();
         std::fs::write(dir.join("in/new"), "").unwrap();
         let against = format!("check --against {}", dir.join("in").display());

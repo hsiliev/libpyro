@@ -2,6 +2,12 @@
 
 Each release takes its notes from here: add a section `## <version>` before tagging.
 
+## 0.0.4
+
+- `pyro check --map SOURCE TARGET` compares a disc with what `burn` would make of
+  the same sources, and says how many of their files match.
+- The library's `Contents::compare_tree` does the same for an `IsoBuilder`.
+
 ## 0.0.3
 
 - Waits for a tray that has to be pushed in for as long as it takes, instead

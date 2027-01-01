@@ -83,6 +83,7 @@ pyro iso --size --udf photos             # how many sectors it would take
 pyro burn --udf-version 2.50 films/       # with UDF 2.50
 pyro check                               # read every file of the disc
 pyro check --against photos              # compare the disc with a directory
+pyro check --map ~/photos /pictures      # ... or with what burn makes of it
 pyro blank                               # erase a CD-RW or DVD-RW
 pyro close                               # after an interrupted burn
 pyro eject                               # unlock and open the tray

@@ -3,12 +3,15 @@
 //! are not compared.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use super::contents::{at_path, copy, is_read_failure, Contents, Item, Kind, Meter, Progress};
+use super::tree::{Content, IsoBuilder, Node, Source};
 use crate::udf::Sectors;
 use crate::Result;
 
@@ -24,23 +27,26 @@ pub enum Difference {
     Unreadable,
 }
 
-/// Everything below `root`, by its path from there. Links are not followed.
-fn walk(root: &Path) -> Result<BTreeMap<PathBuf, fs::Metadata>> {
-    let mut found = BTreeMap::new();
-    let mut pending = vec![PathBuf::new()];
-    while let Some(directory) = pending.pop() {
-        let full = root.join(&directory);
-        for entry in fs::read_dir(&full).map_err(|e| at_path(&full, e))? {
-            let entry = entry.map_err(|e| at_path(&full, e))?;
-            let path = directory.join(entry.file_name());
-            let meta = entry.metadata().map_err(|e| at_path(&entry.path(), e))?;
-            if meta.is_dir() {
-                pending.push(path.clone());
-            }
-            found.insert(path, meta);
-        }
+/// How what a disc holds compares with a tree.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Comparison {
+    /// By path; nothing if they hold the same.
+    pub differences: Vec<(PathBuf, Difference)>,
+    /// The files of the tree, and how many of them are on the disc as they are.
+    pub files: usize,
+    pub matching: usize,
+}
+
+/// Everything below a node of the tree, by its path from the root.
+fn flatten<'a>(node: &'a Node, at: &Path, into: &mut BTreeMap<PathBuf, &'a Content>) {
+    let Content::Directory(children) = &node.content else {
+        return;
+    };
+    for (name, child) in children {
+        let path = at.join(OsStr::from_bytes(name));
+        flatten(child, &path, into);
+        into.insert(path, &child.content);
     }
-    Ok(found)
 }
 
 /// Takes what should be the same as `file` and remembers whether it was.
@@ -78,47 +84,72 @@ impl<S: Sectors> Contents<S> {
         cancel: &AtomicBool,
         progress: &mut Progress,
     ) -> Result<Vec<(PathBuf, Difference)>> {
-        let mut there = walk(directory)?;
+        // A link to a directory means the directory; anything else is refused.
+        let full = fs::canonicalize(directory).map_err(|e| at_path(directory, e))?;
+        fs::read_dir(&full).map_err(|e| at_path(directory, e))?;
+        let mut tree = IsoBuilder::new();
+        tree.add(&full, "/")?;
+        Ok(self.compare_tree(&tree, cancel, progress)?.differences)
+    }
+
+    /// The same for the tree a disc would be burned from.
+    pub fn compare_tree(
+        &mut self,
+        tree: &IsoBuilder,
+        cancel: &AtomicBool,
+        progress: &mut Progress,
+    ) -> Result<Comparison> {
+        let mut there = BTreeMap::new();
+        flatten(&tree.root, Path::new(""), &mut there);
+        let is_file = |content: &&Content| matches!(content, Content::File { .. });
+        let files = there.values().copied().filter(is_file).count();
+        let mut matching = 0;
         let mut meter = Meter::new(&self.items, cancel, progress);
         let mut found = Vec::new();
         for item in &self.items {
             meter.go_on()?;
             let before = meter.done;
-            let difference = match there.remove(&item.path) {
+            let wanted = there.remove(&item.path);
+            let difference = match wanted {
                 None => Some(Difference::Extra),
-                Some(meta) => {
-                    let path = directory.join(&item.path);
-                    differs(&mut self.reader, item, &path, &meta, &mut meter)?
-                }
+                Some(content) => differs(&mut self.reader, item, content, &mut meter)?,
             };
             if item.kind == Kind::File {
                 meter.skip(before + item.size);
+            }
+            if difference.is_none() && wanted.as_ref().is_some_and(is_file) {
+                matching += 1;
             }
             found.extend(difference.map(|d| (item.path.clone(), d)));
         }
         found.extend(there.into_keys().map(|p| (p, Difference::Missing)));
         found.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(found)
+        Ok(Comparison {
+            differences: found,
+            files,
+            matching,
+        })
     }
 }
 
-/// How `item` differs from what is at `path`.
+/// How `item` differs from what the tree has in its place.
 fn differs<S: Sectors>(
     reader: &mut super::contents::Reader<S>,
     item: &Item,
-    path: &Path,
-    meta: &fs::Metadata,
+    wanted: &Content,
     meter: &mut Meter,
 ) -> Result<Option<Difference>> {
-    let same = match &item.kind {
-        Kind::Directory => meta.is_dir(),
-        Kind::Link(to) => {
-            meta.is_symlink() && fs::read_link(path).map_err(|e| at_path(path, e))? == *to
-        }
-        Kind::File if meta.is_file() && meta.len() == item.size => {
-            return content(reader, item, path, meter)
-        }
-        Kind::File => false,
+    let same = match (&item.kind, wanted) {
+        (Kind::Directory, Content::Directory(_)) => true,
+        (Kind::Link(to), Content::Symlink(target)) => to.as_os_str().as_bytes() == target,
+        (
+            Kind::File,
+            Content::File {
+                source: Source::Path(path),
+                size,
+            },
+        ) if *size == item.size => return content(reader, item, path, meter),
+        _ => false,
     };
     Ok((!same).then_some(Difference::Differs))
 }

@@ -352,3 +352,42 @@ fn progress_counts_a_file_that_was_not_read() {
         .unwrap();
     assert_eq!(seen.0, seen.1);
 }
+
+#[test]
+fn a_disc_is_compared_with_the_tree_it_was_burned_from() {
+    let source = source("tree-compared");
+    let tree = |extra: &str| {
+        let mut builder = IsoBuilder::new();
+        builder
+            .add(&source.0.join("small.txt"), "/a/renamed")
+            .unwrap();
+        builder.add(&source.0.join("empty"), extra).unwrap();
+        builder
+    };
+    let mut image = Vec::new();
+    tree("/empty")
+        .build(&Options::default())
+        .unwrap()
+        .read_to_end(&mut image)
+        .unwrap();
+    let mut contents = Contents::open(Cursor::new(image), 0).unwrap();
+    let mut compare = |builder: &IsoBuilder| {
+        contents
+            .compare_tree(builder, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap()
+    };
+    let same = compare(&tree("/empty"));
+    assert_eq!(
+        (same.differences, same.matching, same.files),
+        (vec![], 2, 2)
+    );
+    let other = compare(&tree("/elsewhere"));
+    assert_eq!(
+        other.differences,
+        [
+            (PathBuf::from("elsewhere"), Difference::Missing),
+            (PathBuf::from("empty"), Difference::Extra),
+        ]
+    );
+    assert_eq!((other.matching, other.files), (1, 2));
+}

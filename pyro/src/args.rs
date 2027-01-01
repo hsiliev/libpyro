@@ -64,6 +64,8 @@ pub enum Read {
     Check,
     /// Compare the disc with a directory.
     Compare(PathBuf),
+    /// Compare it with what `burn` would make of `--map SOURCE TARGET`.
+    CompareFiles(Vec<(String, String)>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -301,7 +303,7 @@ impl Words {
         if let Some(option) = unknown {
             return Err(format!("unknown option {option} for `{command}`"));
         }
-        if !self.maps.is_empty() && !matches!(command, "iso" | "burn") {
+        if !self.maps.is_empty() && !matches!(command, "iso" | "burn" | "check") {
             return Err(format!("unknown option --map for `{command}`"));
         }
         match self.rest.first() {
@@ -493,8 +495,12 @@ fn read(name: &str, words: Words) -> Result<Command, String> {
     let action = match (name, words.rest.as_slice()) {
         ("ls", _) => Read::List,
         ("check", _) => match words.value("--against") {
+            Some(_) if !words.maps.is_empty() => {
+                return Err("give --against or --map, not both".into())
+            }
             Some(directory) => Read::Compare(directory.into()),
-            None => Read::Check,
+            None if words.maps.is_empty() => Read::Check,
+            None => Read::CompareFiles(words.maps.clone()),
         },
         (_, [directory]) => Read::Extract(directory.into()),
         _ => return Err("extract needs one directory to extract into".into()),
@@ -785,6 +791,19 @@ mod tests {
             command("check --against photos"),
             read(Read::Compare("photos".into()), None)
         );
+        assert_eq!(
+            command("check --map /a x --map /b y/z"),
+            read(
+                Read::CompareFiles(vec![("/a".into(), "x".into()), ("/b".into(), "y/z".into())]),
+                None
+            )
+        );
+        for wrong in ["check --map /a x --against photos", "ls --map /a x"] {
+            assert!(
+                parse(&wrong.split(' ').map(String::from).collect::<Vec<_>>()).is_err(),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]
