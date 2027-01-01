@@ -90,6 +90,17 @@ fn a_dead_writers_drive_is_freed() {
 }
 
 #[test]
+fn a_drive_frees_a_tray_the_system_locked_on_open() {
+    // The system locks the door when the device is opened; pyro frees it so the
+    // tray stays usable until a real write locks it.
+    let sim = SimDrive::new(0x43, 1000);
+    let mut d = drive(&sim);
+    sim.state().locked = true;
+    d.allow_removal();
+    assert!(!sim.state().locked);
+}
+
+#[test]
 fn a_tray_that_cannot_close_asks_for_the_user() {
     let sim = SimDrive::new(0x0a, 1000);
     let mut d = configured("tray_can_close = false\n", |config| {

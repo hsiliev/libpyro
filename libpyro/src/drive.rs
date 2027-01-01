@@ -76,14 +76,18 @@ pub struct Drive<T: Transport> {
 impl Drive<SgDevice> {
     /// Opens a drive for reading its state.
     pub fn open(path: &Path, config: &Config) -> Result<Self> {
-        Drive::new(SgDevice::open(path, false)?, config)
+        let mut drive = Drive::new(SgDevice::open(path, false)?, config)?;
+        drive.allow_removal();
+        Ok(drive)
     }
 
     /// Opens a drive for writing. Fails while the disc is mounted or another
     /// program holds the drive.
     pub fn open_exclusive(path: &Path, config: &Config) -> Result<Self> {
         let device = SgDevice::open(path, true).map_err(|e| busy_error(path, e))?;
-        Drive::new(device, config)
+        let mut drive = Drive::new(device, config)?;
+        drive.allow_removal();
+        Ok(drive)
     }
 }
 
@@ -171,6 +175,16 @@ impl<T: Transport> Drive<T> {
             Err(e) => Err(e),
             Ok(_) => Ok(false),
         }
+    }
+
+    /// Lets the disc be removed again, undoing the door lock the system applies
+    /// when the device is opened so it can hear the eject button. pyro locks the
+    /// tray itself only while it writes (see `with_tray_locked`), so opening a
+    /// drive for reading or planning frees it first: the tray stays usable until
+    /// the real write starts. Best-effort: a drive that will not allow it is left
+    /// as it is. (The system lock on open is inferred from drives seen, not all.)
+    pub fn allow_removal(&mut self) {
+        let _ = self.mmc.prevent_removal(false);
     }
 
     /// Unlocks the tray and opens it. The system locks it to hear the eject
