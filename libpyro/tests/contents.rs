@@ -414,3 +414,32 @@ fn a_disc_is_compared_with_the_tree_it_was_burned_from() {
     );
     assert_eq!((other.matching, other.files), (1, 2));
 }
+
+#[test]
+fn where_each_file_lies_is_told() {
+    for (name, options) in each_kind() {
+        let source = source(&format!("placed-{name}"));
+        let mut builder = IsoBuilder::new();
+        builder.add(&source.0, "/").unwrap();
+        let mut built = builder.build(&options).unwrap();
+        let mut told = built.placed().to_vec();
+        let mut bytes = Vec::new();
+        built.read_to_end(&mut bytes).unwrap();
+        // The empty file and the link have no sectors.
+        assert_eq!(told.len(), 2, "{name}");
+        for file in &told {
+            let data = std::fs::read(source.0.join(&file.path)).unwrap();
+            let from = file.sector as usize * SECTOR;
+            assert_eq!(&bytes[from..][..data.len()], data, "{name}");
+            assert_eq!(file.sectors as usize, data.len().div_ceil(SECTOR), "{name}");
+        }
+        // The same is found by reading the image.
+        let mut read = Contents::open(Cursor::new(bytes), 0)
+            .unwrap()
+            .placed()
+            .unwrap();
+        told.sort_by_key(|file| file.sector);
+        read.sort_by_key(|file| file.sector);
+        assert_eq!(read, told, "{name}");
+    }
+}

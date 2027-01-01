@@ -13,6 +13,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::import;
 use super::tree::{self, Content, Node, Source};
+use super::Placed;
 use crate::udf::{self, Sectors, Volume};
 use crate::{Error, Result, SECTOR};
 
@@ -101,6 +102,31 @@ impl<S: Sectors> Contents<S> {
 
     pub fn entries(&self) -> &[Item] {
         &self.items
+    }
+
+    /// Where the data of each file lies, counted from sector 0 of the source.
+    pub fn placed(&mut self) -> Result<Vec<Placed>> {
+        let mut placed = Vec::new();
+        for item in &self.items {
+            let runs = match (&mut self.reader, &item.at) {
+                (Reader::Udf(volume), At::Udf(entry)) => volume
+                    .extents(entry)?
+                    .iter()
+                    .filter_map(|run| Some((run.sector?, run.bytes.into())))
+                    .collect(),
+                (Reader::Iso(_), At::Iso(first)) => vec![(*first, item.size)],
+                _ => Vec::new(),
+            };
+            let runs = runs
+                .into_iter()
+                .filter(|&(_, bytes): &(u32, u64)| bytes > 0);
+            placed.extend(runs.map(|(sector, bytes)| Placed {
+                sector,
+                sectors: bytes.div_ceil(SECTOR as u64) as u32,
+                path: item.path.clone(),
+            }));
+        }
+        Ok(placed)
     }
 
     /// Copies everything into `target`, which must be new or empty. Nothing

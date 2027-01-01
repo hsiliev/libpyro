@@ -3,8 +3,10 @@
 //! character paths of ISO 9660 are relocated in the primary tree.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use super::boot::{self, Boot};
@@ -303,6 +305,8 @@ fn sector_runs(entries: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
 }
 
 struct Builder {
+    /// Filled as the files are given their places.
+    placed: Vec<Placed>,
     items: Vec<Item>,
     options: Options,
     /// The directory the primary tree alone has, for those moved.
@@ -612,6 +616,16 @@ type Patch = (u64, Vec<u8>);
 
 const LARGEST_LOADER: u64 = 64 << 20;
 
+/// A run of sectors a file's data lies in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// Counted from the start of the image.
+    pub sector: u32,
+    pub sectors: u32,
+    /// Of the file in the image, relative to its root.
+    pub path: PathBuf,
+}
+
 /// The files to stream after the metadata: (first sector, path, size).
 type Files = Vec<(u64, PathBuf, u64)>;
 
@@ -721,10 +735,28 @@ impl Builder {
             Source::Path(path) => path,
         };
         item.data = address(self.options.start, at)?;
+        let sectors = sectors_of(*size);
         if *size > 0 {
             files.push((at, path.clone(), *size));
+            let placed = Placed {
+                sector: address(0, at)?,
+                sectors: address(0, sectors)?,
+                path: self.disc_path(n),
+            };
+            self.placed.push(placed);
         }
-        Ok(sectors_of(*size))
+        Ok(sectors)
+    }
+
+    /// Where item `n` is in the tree, from the root.
+    fn disc_path(&self, n: usize) -> PathBuf {
+        let mut names = Vec::new();
+        let mut at = n;
+        while at != 0 {
+            names.push(OsStr::from_bytes(&self.items[at].name));
+            at = self.items[at].parent;
+        }
+        names.iter().rev().collect()
     }
 
     /// The files of the VIDEO_TS directory at the top of the disc.
@@ -1017,6 +1049,7 @@ pub(super) fn build(root: Node, options: &Options) -> Result<IsoImage> {
         items,
         options: options.clone(),
         added,
+        placed: Vec::new(),
     };
     let (layout, files) = builder.layout()?;
     layout.address(layout.total)?;
@@ -1026,6 +1059,7 @@ pub(super) fn build(root: Node, options: &Options) -> Result<IsoImage> {
         patches: builder.patches()?,
         tail,
         files,
+        placed: builder.placed,
         length: layout.total * SECTOR as u64,
         position: 0,
         next: 0,
@@ -1043,6 +1077,7 @@ pub struct IsoImage {
     tail: Vec<u8>,
     /// (first sector within the image, path, size), in order.
     files: Vec<(u64, PathBuf, u64)>,
+    placed: Vec<Placed>,
     length: u64,
     position: u64,
     next: usize,
@@ -1050,6 +1085,12 @@ pub struct IsoImage {
 }
 
 impl IsoImage {
+    /// Where the data of each file written with this image lies. Empty files
+    /// and those kept from an earlier session have none here.
+    pub fn placed(&self) -> &[Placed] {
+        &self.placed
+    }
+
     pub fn sectors(&self) -> u32 {
         // build() checked that the image fits in 32-bit sector addresses.
         (self.length / SECTOR as u64) as u32
