@@ -69,7 +69,7 @@ pyro iso -o a.iso --map a=b x=y           # two names, taken as they are
 pyro burn --image backup.iso             # write a finished image
 pyro burn --keep-open photos             # leave the disc open
 pyro burn --keep-open --append more      # add files, keep the earlier ones
-pyro burn --each photos                   # name each file as it is written and read back
+pyro burn --each photos                  # name each file as it is written and read back
 pyro iso -o boot.iso --boot isolinux/isolinux.bin --boot-info-table \
     --efi-boot efi.img tree=/          # a bootable image
 pyro iso -o usb.iso --boot boot/grub/core.img --boot-info-table \
