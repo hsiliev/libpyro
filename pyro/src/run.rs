@@ -15,12 +15,13 @@ use libpyro::burn::{
 use libpyro::disc::{Family, Status};
 use libpyro::drive::{Drive, Reload};
 use libpyro::erase::Spare;
-use libpyro::image::{self, IsoBuilder, IsoImage};
+use libpyro::image::{self, Contents, IsoBuilder, IsoImage};
 use libpyro::scsi::Transport;
-use libpyro::verify::verify;
+use libpyro::verify::{verify, Bad};
 use libpyro::{erase, Error, Result, SECTOR};
 
 use crate::args::{Audio, Burn, Source};
+use crate::names::Names;
 
 /// Where questions are asked and answered.
 pub struct Console<'a> {
@@ -257,6 +258,20 @@ fn open_image(job: &Burn, start: u32) -> Result<Image> {
     }
 }
 
+/// The names of the files in the image. A finished image whose files cannot
+/// be read has none, and is burned all the same.
+fn names_of(job: &Burn, image: &Image) -> Names {
+    let placed = match (image, &job.source) {
+        (Image::Files(image), _) => image.placed().to_vec(),
+        (Image::File(_), Source::Image(path)) => File::open(path)
+            .map_err(Error::from)
+            .and_then(|file| Contents::open(file, 0)?.placed())
+            .unwrap_or_default(),
+        (Image::File(_), Source::Files(_)) => Vec::new(),
+    };
+    Names::new(placed)
+}
+
 fn describe(plan: &Plan, append: bool, console: &mut Console) -> Result<()> {
     console.say(&format!(
         "Writing {} MiB to the {}.",
@@ -277,7 +292,12 @@ fn describe(plan: &Plan, append: bool, console: &mut Console) -> Result<()> {
     Ok(())
 }
 
-fn show(progress: Progress, last: &mut u32, console: &mut Console) {
+fn show(progress: Progress, last: &mut u32, names: Option<&mut Names>, console: &mut Console) {
+    if let (Progress::Writing { done, .. }, Some(names)) = (&progress, names) {
+        if let Some(line) = names.at(*done) {
+            let _ = console.output.write_all(line.as_bytes());
+        }
+    }
     // Progress is only for show: a failure to print must not stop a burn.
     let _ = match progress {
         Progress::Writing {
@@ -312,13 +332,21 @@ fn moved(done: u32, total: u32, last: &mut u32) -> Option<u64> {
 /// found, the ranges that did not survive.
 fn read_back<R>(
     console: &mut Console,
-    read: impl FnOnce(&mut dyn FnMut(u32, u32, Option<(u32, u32)>)) -> Result<R>,
+    mut names: Option<&mut Names>,
+    read: impl FnOnce(&mut dyn FnMut(u32, u32, Option<Bad>)) -> Result<R>,
 ) -> Result<R> {
     console.say("Verifying...")?;
     let mut last = u32::MAX;
     let report = read(&mut |done, total, bad| {
-        if let Some((sector, count)) = bad {
+        if let Some((sector, count, differs)) = bad {
             let _ = write!(console.output, "\nbad sectors {sector} {count}\n");
+            if let Some(names) = names.as_deref_mut() {
+                let lines = names.failed(sector, count, differs);
+                let _ = console.output.write_all(lines.as_bytes());
+            }
+        }
+        if let Some(line) = names.as_deref_mut().and_then(|names| names.at(done)) {
+            let _ = console.output.write_all(line.as_bytes());
         }
         if let Some(percent) = moved(done, total, &mut last) {
             let _ = write!(
@@ -378,7 +406,7 @@ fn check_audio<T: Transport>(
     console: &mut Console,
     cancel: &AtomicBool,
 ) -> Result<Outcome> {
-    let report = read_back(console, |show| {
+    let report = read_back(console, None, |show| {
         audio::verify(drive, disc, cancel, &mut |done, total| {
             show(done, total, None)
         })
@@ -479,7 +507,7 @@ pub fn audio_disc<T: Transport>(
     agree(job.simulate, console)?;
     let mut last = u32::MAX;
     audio::burn(drive, &disc, &options, cancel, &mut |p| {
-        show(p, &mut last, console)
+        show(p, &mut last, None, console)
     })?;
     finished(
         drive,
@@ -577,10 +605,14 @@ fn prepare<T: Transport>(
 fn check<T: Transport>(
     drive: &mut Drive<T>,
     written: &Written,
+    mut names: Option<&mut Names>,
     console: &mut Console,
     cancel: &AtomicBool,
 ) -> Result<Outcome> {
-    let report = read_back(console, |show| verify(drive, written, cancel, show))?;
+    if let Some(names) = names.as_deref_mut() {
+        names.read_back(written.start);
+    }
+    let report = read_back(console, names, |show| verify(drive, written, cancel, show))?;
     if report.passed() {
         console.say("Verified: the disc holds what was sent.")?;
         return Ok(Outcome::Done);
@@ -597,11 +629,12 @@ fn write<T: Transport>(
     image: Image,
     sectors: u32,
     options: &Options,
+    mut names: Option<&mut Names>,
     console: &mut Console,
     cancel: &AtomicBool,
 ) -> Result<Written> {
     let mut last = u32::MAX;
-    let mut progress = |p| show(p, &mut last, console);
+    let mut progress = |p| show(p, &mut last, names.as_deref_mut(), console);
     match image {
         Image::Files(mut i) => burn(drive, &mut i, sectors, options, cancel, &mut progress),
         Image::File(mut f) => burn(drive, &mut f, sectors, options, cancel, &mut progress),
@@ -615,14 +648,23 @@ pub fn burn_disc<T: Transport>(
     cancel: &AtomicBool,
 ) -> Result<Outcome> {
     let (sectors, options, image) = prepare(drive, job, console)?;
-    let written = write(drive, image, sectors, &options, console, cancel)?;
+    let mut names = job.each.then(|| names_of(job, &image));
+    let written = write(
+        drive,
+        image,
+        sectors,
+        &options,
+        names.as_mut(),
+        console,
+        cancel,
+    )?;
     finished(
         drive,
         job.simulate,
         job.verify,
         console,
         cancel,
-        |drive, console| check(drive, &written, console, cancel),
+        |drive, console| check(drive, &written, names.as_mut(), console, cancel),
     )
 }
 
@@ -671,6 +713,7 @@ mod tests {
             video: None,
             boot: Default::default(),
             append: false,
+            each: false,
             overburn: false,
             layer_break: None,
             keep_open: false,
@@ -1005,6 +1048,38 @@ mod tests {
     }
 
     #[test]
+    fn each_file_is_named_when_asked_while_writing_and_reading_back() {
+        let dir = Dir::new("each");
+        fs::write(dir.path("data/b.bin"), vec![1; 100 * SECTOR]).unwrap();
+        let iso = dir.path("a.iso");
+        let mut builder = IsoBuilder::new();
+        builder.add(Path::new(&dir.path("data")), "/").unwrap();
+        let mut image = builder.build(&image::Options::default()).unwrap();
+        std::io::copy(&mut image, &mut File::create(&iso).unwrap()).unwrap();
+        for source in [
+            Source::Files(vec![dir.path("data")]),
+            Source::Image(iso.into()),
+        ] {
+            let (_, mut d) = drive(0x1a);
+            let named = Burn {
+                each: true,
+                ..job(source)
+            };
+            let (result, text) = burn_with(&mut d, &named, "yes\n");
+            assert_eq!(result.unwrap(), Outcome::Done, "{text}");
+            let (writing, reading) = text.split_once("Verifying...").unwrap();
+            assert!(
+                writing.contains("file: ") && writing.contains("b.bin\n"),
+                "{text}"
+            );
+            assert!(reading.contains("b.bin\n"), "{text}");
+        }
+        let (_, mut d) = drive(0x1a);
+        let (_, text) = burn_with(&mut d, &job(Source::Files(vec![dir.path("data")])), "yes\n");
+        assert!(!text.contains("file: "), "{text}");
+    }
+
+    #[test]
     fn a_disc_that_differs_fails_the_check() {
         let (sim, mut d) = drive(0x1b);
         let image = vec![7; 32 * SECTOR];
@@ -1019,7 +1094,7 @@ mod tests {
         )
         .unwrap();
         sim.state().sectors.insert(3, vec![0; SECTOR]);
-        let (result, text) = talk("", |c| check(&mut d, &written, c, &cancel));
+        let (result, text) = talk("", |c| check(&mut d, &written, None, c, &cancel));
         assert_eq!(result.unwrap(), Outcome::Damaged);
         assert!(text.contains("\nbad sectors 0 16\n"), "{text}");
         assert!(text.contains("VERIFY FAILED"), "{text}");

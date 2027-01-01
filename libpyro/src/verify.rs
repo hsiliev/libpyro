@@ -21,6 +21,10 @@ impl Report {
     }
 }
 
+/// A range that did not survive: its first sector, its sectors, and whether it
+/// was read but differs from what was sent.
+pub type Bad = (u32, u32, bool);
+
 /// Compares the disc with what [`crate::burn::burn`] sent. Reload the disc
 /// first ([`Drive::reload`]), or the drive may answer from a stale view.
 ///
@@ -30,7 +34,7 @@ pub fn verify<T: Transport>(
     drive: &mut Drive<T>,
     written: &Written,
     cancel: &AtomicBool,
-    progress: &mut dyn FnMut(u32, u32, Option<(u32, u32)>),
+    progress: &mut dyn FnMut(u32, u32, Option<Bad>),
 ) -> Result<Report> {
     let mut report = Report::default();
     let mut buf = vec![0; written.chunk as usize * SECTOR];
@@ -42,9 +46,13 @@ pub fn verify<T: Transport>(
         let count = written.chunk.min(written.sectors - done);
         let data = &mut buf[..count as usize * SECTOR];
         let lba = written.start + done;
+        let mut differs = false;
         let failed = match drive.mmc.read(lba, data) {
             Ok(()) if crc32(data) == expected => None,
-            Ok(()) => Some(&mut report.different),
+            Ok(()) => {
+                differs = true;
+                Some(&mut report.different)
+            }
             Err(Error::Scsi(e)) if e.sense.is_some_and(|s| !s.is_no_medium()) => {
                 Some(&mut report.unreadable)
             }
@@ -52,7 +60,7 @@ pub fn verify<T: Transport>(
         };
         let bad = failed.map(|list| {
             list.push((lba, count));
-            (lba, count)
+            (lba, count, differs)
         });
         done += count;
         progress(done, written.sectors, bad);

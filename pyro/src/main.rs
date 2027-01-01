@@ -2,6 +2,7 @@
 
 mod app;
 mod args;
+mod names;
 mod read;
 mod run;
 

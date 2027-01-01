@@ -13,7 +13,7 @@ use crate::args::Read;
 use crate::run::{collect, Console, Outcome};
 
 /// A name from a disc, without characters that could drive the terminal.
-fn printable(path: &Path) -> String {
+pub fn printable(path: &Path) -> String {
     path.to_string_lossy()
         .chars()
         .map(|c| if c.is_control() { '?' } else { c })

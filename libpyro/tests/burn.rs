@@ -218,7 +218,7 @@ fn verify_reports_damage() {
         bad.extend(b)
     })
     .unwrap();
-    assert_eq!(bad, [(32, 32), (96, 32)]); // each as soon as it is read
+    assert_eq!(bad, [(32, 32, false), (96, 32, true)]); // each as soon as it is read
     assert_eq!(report.unreadable, [(32, 32)]);
     assert_eq!(report.different, [(96, 32)]);
 }

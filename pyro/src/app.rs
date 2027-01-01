@@ -38,6 +38,7 @@ pyro burns discs with its own code.
   pyro info                       show the disc in the drive
   pyro burn SOURCE[=TARGET]...    build an image from files and write it
   pyro burn --image FILE          write a finished image
+                                  (--each names the files as it goes)
   pyro audio TRACK.wav...         write an audio CD (44.1 kHz 16-bit stereo)
   pyro iso -o FILE SOURCE...      build an image file
   pyro iso --size SOURCE...       only say how many sectors it would take
