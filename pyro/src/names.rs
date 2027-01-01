@@ -56,6 +56,9 @@ impl Names {
     /// each file on them, once. Read but not as sent if `different`.
     pub fn failed(&mut self, first: u32, count: u32, different: bool) -> String {
         let kind = if different { "differs" } else { "unreadable" };
+        if self.files.is_empty() {
+            return format!("\n{kind} sectors {first} {count}\n");
+        }
         let from = first.saturating_sub(self.start);
         let to = from.saturating_add(count);
         let on_them: Vec<&Placed> = self
@@ -104,6 +107,14 @@ mod tests {
         assert_eq!(names.at(100), None);
         names.read_back(0);
         assert_eq!(names.at(51), Some("\nfile: b?c\n".into()));
+    }
+
+    #[test]
+    fn with_no_files_to_name_the_bad_sectors_are_told() {
+        let mut names = Names::new(Vec::new());
+        assert_eq!(names.at(20), None);
+        assert_eq!(names.failed(32, 16, false), "\nunreadable sectors 32 16\n");
+        assert_eq!(names.failed(64, 16, true), "\ndiffers sectors 64 16\n");
     }
 
     #[test]
