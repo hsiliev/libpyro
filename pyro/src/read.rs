@@ -29,15 +29,25 @@ fn line(item: &Item) -> String {
     }
 }
 
-/// Reports a percentage, once for each.
+/// Reports how far a read has got, once for each thousandth: a percentage,
+/// and the bytes of the files so far as sectors.
 fn percent<'a>(output: &'a mut dyn Write) -> impl FnMut(u64, u64) + 'a {
     let mut last = u64::MAX;
     move |done, total| {
-        let now = done.saturating_mul(100) / total.max(1);
+        let now = done.saturating_mul(1000) / total.max(1);
         if now != last {
             last = now;
-            // Progress that cannot be shown does not stop the reading.
-            let _ = write!(output, "\rreading {now:3}%").and_then(|()| output.flush());
+            let line = format!(
+                "\rreading {:3}%  sector {}/{}",
+                now / 10,
+                done / 2048,
+                total / 2048
+            );
+            // In one write, so that half a number is never read. Progress
+            // that cannot be shown does not stop the reading.
+            let _ = output
+                .write_all(line.as_bytes())
+                .and_then(|()| output.flush());
         }
     }
 }
@@ -173,4 +183,25 @@ pub fn disc(
         console,
         cancel,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_thousandth_is_reported_with_the_sector_it_got_to() {
+        let mut out = Vec::new();
+        {
+            let mut report = percent(&mut out);
+            for sector in [0, 1, 4, 4000] {
+                report(sector * 2048, 4000 * 2048);
+            }
+        }
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "\rreading   0%  sector 0/4000\rreading   0%  sector 4/4000\
+             \rreading 100%  sector 4000/4000"
+        );
+    }
 }

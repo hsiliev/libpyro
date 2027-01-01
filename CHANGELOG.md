@@ -2,6 +2,11 @@
 
 Each release takes its notes from here: add a section `## <version>` before tagging.
 
+## 0.0.5
+
+- `pyro check`, `ls` and `extract` report their progress each thousandth instead
+  of each percent, with the sector they got to: `reading NN%  sector D/T`.
+
 ## 0.0.4
 
 - `pyro check --map SOURCE TARGET` compares a disc with what `burn` would make of
