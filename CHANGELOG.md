@@ -2,6 +2,15 @@
 
 Each release takes its notes from here: add a section `## <version>` before tagging.
 
+## 0.0.6
+
+- Verifying after a burn compares the disc byte for byte with the image, read
+  again from its files, in place of checksums. A second thread compares, so the
+  drive is not kept waiting. A file that changes between the writing and the
+  reading back now shows as a failed verify.
+- The library's `verify` takes the image again, and may tell of a range that
+  differs a little after it was read.
+
 ## 0.0.5
 
 - `pyro burn --each` names each file as it is written and read back, and the

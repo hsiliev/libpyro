@@ -1091,6 +1091,13 @@ impl IsoImage {
         &self.placed
     }
 
+    /// Back to the start, to read the same image again.
+    pub fn rewind(&mut self) {
+        self.position = 0;
+        self.next = 0;
+        self.open = None;
+    }
+
     pub fn sectors(&self) -> u32 {
         // build() checked that the image fits in 32-bit sector addresses.
         (self.length / SECTOR as u64) as u32

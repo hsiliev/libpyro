@@ -770,17 +770,28 @@ mod tests {
         out
     }
 
+    /// FNV-1a.
+    fn fingerprint(data: &[u8]) -> u64 {
+        data.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+        })
+    }
+
     /// The bytes themselves are the product: a change to any of them has to be
     /// meant, and checked against Linux's reader and 7-Zip's.
     #[test]
     fn the_bytes_of_a_volume_are_pinned() {
         let found = [Revision::V102, Revision::V250, Revision::V260].map(|r| {
             let out = volume(r);
-            (out.len() / SECTOR, crate::crc::crc32(&out))
+            (out.len() / SECTOR, fingerprint(&out))
         });
         assert_eq!(
             found,
-            [(331, 4280104358), (378, 3223615790), (378, 3279346333)]
+            [
+                (331, 8_251_750_587_082_221_066),
+                (378, 17_248_602_331_313_511_356),
+                (378, 12_032_731_961_661_016_396)
+            ]
         );
     }
 

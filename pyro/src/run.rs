@@ -2,7 +2,7 @@
 //! that the simulated drive can stand in.
 
 use std::fs::File;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -205,6 +205,22 @@ pub fn build(
 enum Image {
     Files(IsoImage),
     File(File),
+}
+
+impl Image {
+    /// The image again, from its start.
+    fn rewound(&mut self) -> Result<&mut (dyn Read + Send)> {
+        Ok(match self {
+            Image::Files(image) => {
+                image.rewind();
+                image
+            }
+            Image::File(file) => {
+                file.rewind()?;
+                file
+            }
+        })
+    }
 }
 
 /// The image's size in sectors, known before the disc is looked at.
@@ -605,6 +621,7 @@ fn prepare<T: Transport>(
 fn check<T: Transport>(
     drive: &mut Drive<T>,
     written: &Written,
+    image: &mut Image,
     mut names: Option<&mut Names>,
     console: &mut Console,
     cancel: &AtomicBool,
@@ -612,7 +629,9 @@ fn check<T: Transport>(
     if let Some(names) = names.as_deref_mut() {
         names.read_back(written.start);
     }
-    let report = read_back(console, names, |show| verify(drive, written, cancel, show))?;
+    let report = read_back(console, names, |show| {
+        verify(drive, written, image.rewound()?, cancel, show)
+    })?;
     if report.passed() {
         console.say("Verified: the disc holds what was sent.")?;
         return Ok(Outcome::Done);
@@ -626,7 +645,7 @@ fn check<T: Transport>(
 
 fn write<T: Transport>(
     drive: &mut Drive<T>,
-    image: Image,
+    image: &mut Image,
     sectors: u32,
     options: &Options,
     mut names: Option<&mut Names>,
@@ -636,8 +655,8 @@ fn write<T: Transport>(
     let mut last = u32::MAX;
     let mut progress = |p| show(p, &mut last, names.as_deref_mut(), console);
     match image {
-        Image::Files(mut i) => burn(drive, &mut i, sectors, options, cancel, &mut progress),
-        Image::File(mut f) => burn(drive, &mut f, sectors, options, cancel, &mut progress),
+        Image::Files(i) => burn(drive, i, sectors, options, cancel, &mut progress),
+        Image::File(f) => burn(drive, f, sectors, options, cancel, &mut progress),
     }
 }
 
@@ -647,11 +666,11 @@ pub fn burn_disc<T: Transport>(
     console: &mut Console,
     cancel: &AtomicBool,
 ) -> Result<Outcome> {
-    let (sectors, options, image) = prepare(drive, job, console)?;
+    let (sectors, options, mut image) = prepare(drive, job, console)?;
     let mut names = job.each.then(|| names_of(job, &image));
     let written = write(
         drive,
-        image,
+        &mut image,
         sectors,
         &options,
         names.as_mut(),
@@ -664,7 +683,7 @@ pub fn burn_disc<T: Transport>(
         job.verify,
         console,
         cancel,
-        |drive, console| check(drive, &written, names.as_mut(), console, cancel),
+        |drive, console| check(drive, &written, &mut image, names.as_mut(), console, cancel),
     )
 }
 
@@ -1094,7 +1113,12 @@ mod tests {
         )
         .unwrap();
         sim.state().sectors.insert(3, vec![0; SECTOR]);
-        let (result, text) = talk("", |c| check(&mut d, &written, None, c, &cancel));
+        let dir = Dir::new("differs");
+        fs::write(dir.path("a.iso"), &image).unwrap();
+        let mut again = Image::File(File::open(dir.path("a.iso")).unwrap());
+        let (result, text) = talk("", |c| {
+            check(&mut d, &written, &mut again, None, c, &cancel)
+        });
         assert_eq!(result.unwrap(), Outcome::Damaged);
         assert!(text.contains("\nbad sectors 0 16\n"), "{text}");
         assert!(text.contains("VERIFY FAILED"), "{text}");

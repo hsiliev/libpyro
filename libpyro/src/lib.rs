@@ -11,7 +11,6 @@
 pub mod audio;
 pub mod burn;
 pub mod config;
-mod crc;
 pub mod disc;
 pub mod drive;
 pub mod erase;

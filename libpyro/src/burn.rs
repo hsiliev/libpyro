@@ -3,7 +3,6 @@
 use std::io::{Cursor, Read};
 use std::sync::atomic::AtomicBool;
 
-use crate::crc::crc32;
 use crate::disc::{Disc, Family, Profile, Status};
 use crate::drive::Drive;
 use crate::erase::Spare;
@@ -83,7 +82,8 @@ pub struct Written {
     pub start: u32,
     pub sectors: u32,
     pub(crate) chunk: u32,
-    pub(crate) checksums: Vec<u32>,
+    /// Sectors of the image; the rest were written as zeros.
+    pub(crate) image_sectors: u32,
 }
 
 /// Checks that an image of `sectors` can be written and chooses how.
@@ -416,7 +416,6 @@ struct Job<'a> {
 #[derive(Default)]
 struct Sent {
     sectors: u32,
-    checksums: Vec<u32>,
     /// The start of an overwritable disc, waiting to be written.
     head: Vec<(u32, Vec<u8>)>,
 }
@@ -432,7 +431,7 @@ fn write_all<T: Transport>(drive: &mut Drive<T>, plan: &Plan, mut job: Job<'_>) 
         start: plan.start,
         sectors: plan.sectors,
         chunk: plan.chunk,
-        checksums: sent.checksums,
+        image_sectors: job.image_sectors,
     })
 }
 
@@ -491,7 +490,6 @@ fn write_chunk<T: Transport>(
 ) -> Result<()> {
     let lba = plan.start + sent.sectors;
     let sectors = (data.len() / SECTOR) as u32;
-    sent.checksums.push(crc32(&data));
     if grows(plan) && sent.sectors < grow::HEAD {
         sent.head.push((sent.sectors, data.clone()));
     }

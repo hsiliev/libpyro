@@ -11,7 +11,7 @@ use libpyro::drive::{Drive, Reload};
 use libpyro::image::IsoBuilder;
 use libpyro::sim::SimDrive;
 use libpyro::udf::Revision;
-use libpyro::verify::{verify, Report};
+use libpyro::verify::{verify, Bad, Report};
 use libpyro::{Error, Result, SECTOR};
 
 fn drive(sim: &SimDrive) -> Drive<SimDrive> {
@@ -43,9 +43,24 @@ fn read_back(sim: &SimDrive, start: u32, sectors: u32) -> Vec<u8> {
         .collect()
 }
 
+fn verified(
+    drive: &mut Drive<SimDrive>,
+    written: &Written,
+    progress: &mut dyn FnMut(u32, u32, Option<Bad>),
+) -> Result<Report> {
+    let image = data(written.sectors);
+    verify(
+        drive,
+        written,
+        &mut image.as_slice(),
+        &AtomicBool::new(false),
+        progress,
+    )
+}
+
 fn check(drive: &mut Drive<SimDrive>, written: &Written) {
     assert_eq!(drive.reload().unwrap(), Reload::Done);
-    let report = verify(drive, written, &AtomicBool::new(false), &mut |_, _, _| {}).unwrap();
+    let report = verified(drive, written, &mut |_, _, _| {}).unwrap();
     assert!(report.passed(), "{report:?}");
 }
 
@@ -214,13 +229,42 @@ fn verify_reports_damage() {
     sim.state().sectors.remove(&40);
     sim.state().sectors.get_mut(&100).unwrap()[0] ^= 1;
     let mut bad = Vec::new();
-    let report = verify(&mut d, &written, &AtomicBool::new(false), &mut |_, _, b| {
-        bad.extend(b)
+    let mut read = Vec::new();
+    let report = verified(&mut d, &written, &mut |done, _, b| {
+        bad.extend(b);
+        read.push(done);
     })
     .unwrap();
-    assert_eq!(bad, [(32, 32, false), (96, 32, true)]); // each as soon as it is read
+    assert_eq!(bad, [(32, 32, false), (96, 32, true)]);
+    assert!(read.windows(2).all(|pair| pair[0] <= pair[1]), "{read:?}");
+    assert_eq!(read.last(), Some(&128));
     assert_eq!(report.unreadable, [(32, 32)]);
     assert_eq!(report.different, [(96, 32)]);
+}
+
+#[test]
+fn verify_says_when_the_image_cannot_be_read_again() {
+    let sim = SimDrive::new(0x43, 100_000);
+    let mut d = drive(&sim);
+    // More chunks than may wait to be compared.
+    let written = run(&mut d, 20_000, &Options::default()).unwrap();
+    let image = data(100);
+    let result = verify(
+        &mut d,
+        &written,
+        &mut image.as_slice(),
+        &AtomicBool::new(false),
+        &mut |_, _, _| {},
+    );
+    assert!(matches!(result, Err(Error::Input(_))), "{result:?}");
+    let cancelled = verify(
+        &mut d,
+        &written,
+        &mut data(20_000).as_slice(),
+        &AtomicBool::new(true),
+        &mut |_, _, _| {},
+    );
+    assert!(matches!(cancelled, Err(Error::Cancelled)));
 }
 
 #[test]
